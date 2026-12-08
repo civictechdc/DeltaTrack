@@ -128,7 +128,7 @@ def render_xml_diff(spec: ExampleSpec) -> Path:
         bill_dir / f"{spec.v2_filename_stem}.xml",
     )
     out = EXAMPLES / spec.output_name("xml")
-    out.write_text(html_out)
+    out.write_text(html_out, encoding="utf-8", newline="\n")
     return out
 
 
@@ -142,7 +142,7 @@ def render_pdf_diff(spec: ExampleSpec) -> Path:
         bill_dir / f"{spec.v2_filename_stem}.pdf",
     )
     out = EXAMPLES / spec.output_name("pdf")
-    out.write_text(html_out)
+    out.write_text(html_out, encoding="utf-8", newline="\n")
     return out
 
 
@@ -234,7 +234,11 @@ def render_index() -> Path:
                 )
             )
     out = EXAMPLES / "index.html"
-    out.write_text(INDEX_TEMPLATE.format(tokens=INDEX_TOKENS, base=INDEX_BASE, cards="\n\n".join(cards)))
+    out.write_text(
+        INDEX_TEMPLATE.format(tokens=INDEX_TOKENS, base=INDEX_BASE, cards="\n\n".join(cards)),
+        encoding="utf-8",
+        newline="\n",
+    )
     return out
 
 
