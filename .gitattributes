@@ -2,3 +2,5 @@
 # linguist-generated hides them from GitHub diff views by default and excludes
 # them from language stats.
 examples/*.html linguist-generated=true
+examples/*.html text eol=lf
+web/webapp/sample/example.html text eol=lf
