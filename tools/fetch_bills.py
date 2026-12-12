@@ -15,8 +15,17 @@ import re
 import sys
 from pathlib import Path
 
-import httpx
-from dotenv import load_dotenv
+try:
+    import httpx
+    from dotenv import load_dotenv
+except ModuleNotFoundError as exc:  # pragma: no cover - environment guard, not logic
+    if exc.name not in {"httpx", "dotenv"}:
+        raise
+    raise SystemExit(
+        "fetch_bills.py: Required dependencies are not installed in this environment.\n"
+        "Run `source ./init` from the project folder first (it installs dependencies and "
+        "activates the environment), then try again."
+    ) from exc
 
 import fetch_govinfo as gi
 from bill_index import BillIdentifier, BillIndex, parse_bill_id

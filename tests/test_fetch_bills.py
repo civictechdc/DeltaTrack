@@ -2,7 +2,10 @@
 
 import argparse
 import json
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -29,6 +32,48 @@ from fetch_bills import (
 )
 
 TEST_API_KEY = "test-key"
+
+
+def test_cli_explains_missing_dependencies_without_traceback():
+    repo_root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-S", "tools/fetch_bills.py", "--help"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "Run `source ./init`" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_cli_preserves_other_missing_module_error():
+    repo_root = Path(__file__).resolve().parents[1]
+    script = """
+import builtins
+import runpy
+
+original_import = builtins.__import__
+
+def import_with_missing_dependency(name, *args, **kwargs):
+    if name == "httpx":
+        raise ModuleNotFoundError("No module named 'unrelated_dependency'", name="unrelated_dependency")
+    return original_import(name, *args, **kwargs)
+
+builtins.__import__ = import_with_missing_dependency
+runpy.run_path("tools/fetch_bills.py", run_name="__main__")
+"""
+    result = subprocess.run(
+        [sys.executable, "-S", "-c", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "No module named 'unrelated_dependency'" in result.stderr
+    assert "source ./init" not in result.stderr
 
 
 def _govinfo_billstatus(congress: int, btype: str, number: int, *codes: str) -> bytes:
