@@ -264,14 +264,14 @@ class StatementRows:
     counted: list[str]
     not_recommended: list[str]
     unparsed: list[str]
+    counted_thousands: int  # the counted rows' committee figures, summed
+    excluded: list[str]  # totals, subtotals and memo rows, each with its committee cell
 
 
 _NUMERAL = re.compile(r"TITLE (?P<numeral>[IVXLC]+)--")
 _BILL_TITLE = re.compile(r"^TITLE (?P<numeral>[IVXLC]+)(?:—|$)")
 _PHRASE = "administrative provisions"
 _WIDENED = re.compile(rf"^{_PHRASE}—\S")
-# The tail of a wrapped account line is indented by one space.
-_WRAP_TAIL = re.compile(r"^\s\S")
 
 
 def _statement(report_text: str) -> list[str]:
@@ -335,37 +335,51 @@ def bill_blocks(bill) -> tuple[list[BillBlock], list[tuple[str, ...]]]:
 # as the label's leaders, which drops a wrapped row whose first cell is blank.
 _AUDIT_LINE = re.compile(r"^(?P<label>\S.*?)\s+(?P<cells>(?:\S+\s+){4}\S+)\s*$")
 _AUDIT_CELL = re.compile(r"^(?:\(?[+-]?[\d,]+\)?|\.{2,})$")
-_AUDIT_RESCISSION = re.compile(r"\brescission", re.IGNORECASE)
+# "recission" is a spelling some reports use.
+_AUDIT_RESCISSION = re.compile(r"\bres?cission", re.IGNORECASE)
+_AUDIT_TOTAL = re.compile(r"^(?:sub)?total\b", re.IGNORECASE)
 
 
 def _audit_split(text: str) -> tuple[str, list[str]] | None:
     """A line's label, leaders removed, and its five cells; None unless it ends in five cells."""
-    line = _AUDIT_LINE.match(text)
+    line = _AUDIT_LINE.match(text.strip())
     if not line or not all(_AUDIT_CELL.match(cell) for cell in line["cells"].split()):
         return None
     return line["label"].rstrip(". "), line["cells"].split()
 
 
-def statement_rows(report_text: str, title: str | None) -> StatementRows:
-    """Every first-column rescission line in `title` of the comparative statement, or in all of it.
+def _indent(line: str) -> int | None:
+    return len(line) - len(line.lstrip()) if line.strip() else None
 
-    An audit independent of `read_rows`: a line, or a wrapped line with its one-space-indented
-    tail, uses the word "rescission" in any case or form. Counted when it ends in five cells with
-    a committee figure; a blank committee cell is not recommended; any other such line is
+
+def statement_rows(report_text: str, title: str | None) -> StatementRows:
+    """Every rescission line in `title` of the comparative statement, or in all of it.
+
+    An audit independent of `read_rows`: a line, or a wrapped line with its tail (indented one
+    more space), uses the word "rescission" in any case or form, including "recission". A line
+    in the first column is an account; an indented one is a detail row of the account above and
+    is labelled "account › detail". Totals, subtotals and memo rows (parenthesised figures) are
+    excluded, since they restate detail rows. Counted when the line ends in five cells with a
+    committee figure; a blank committee cell is not recommended; any other such line is
     unparsed. `title=None` reads the whole statement, for one whose titles the reader does not
     recognise.
     """
-    counted, not_recommended, unparsed = [], [], []
-    lines, inside = _statement(report_text), title is None
+    counted, not_recommended, unparsed, excluded, total = [], [], [], [], 0
+    lines, inside, account = _statement(report_text), title is None, ""
     for i, line in enumerate(lines):
         if title is not None and (heading := _TITLE.match(line)):
             if inside:
                 break
             inside = heading["name"] == title
             continue
-        if not inside or not line[:1].strip():
+        indent = _indent(line)
+        if not inside or indent is None or _SECTION.match(line):
             continue
-        tail = lines[i + 1] if i + 1 < len(lines) and _WRAP_TAIL.match(lines[i + 1]) else ""
+        if i and _indent(lines[i - 1]) == indent - 1:
+            continue  # the tail of the line above
+        tail = lines[i + 1] if i + 1 < len(lines) and _indent(lines[i + 1]) == indent + 1 else ""
+        if indent == 0:
+            account = " ".join(re.split(r"\.{2,}|\s{2,}", part.strip())[0] for part in (line, tail) if part)
         if not _AUDIT_RESCISSION.search(f"{line} {tail}"):
             continue
         split = _audit_split(line)
@@ -377,13 +391,15 @@ def statement_rows(report_text: str, title: str | None) -> StatementRows:
             unparsed.append(f"{line.rstrip()}\n{tail.rstrip()}" if tail else line.rstrip())
             continue
         label, cells = split
-        try:
-            committee = _cell(cells[_COMMITTEE])
-        except ValueError:  # a parenthesised memo figure
-            unparsed.append(line.rstrip())
+        if indent:
+            label = f"{account} › {label}"
+        if _AUDIT_TOTAL.match(split[0]) or any(cell.startswith("(") for cell in cells):
+            excluded.append(f"{label}  {cells[_COMMITTEE]}")
             continue
+        committee = _cell(cells[_COMMITTEE])
         (not_recommended if committee is None else counted).append(label)
-    return StatementRows(counted, not_recommended, unparsed)
+        total += committee or 0
+    return StatementRows(counted, not_recommended, unparsed, total, excluded)
 
 
 def coverage(row_outcomes, denominator=None) -> float | None:
@@ -627,6 +643,11 @@ def print_run(result: PairRun) -> None:
             print(f"     statement row not read {numeral.get(name, '—'):>5}  {label}")
         for line in lines.unparsed:
             print(f"     statement unparsed     {numeral.get(name, '—'):>5}  {line!r}")
+        # The report's own totals and memo rows, to reconcile the counted rows against.
+        for line in lines.excluded:
+            print(f"     statement excluded     {numeral.get(name, '—'):>5}  {line}")
+    counted_thousands = sum(s.counted_thousands for s in result.statement.values())
+    print(f"     statement counted committee total {counted_thousands:,}")
 
 
 def main(argv=None) -> int:

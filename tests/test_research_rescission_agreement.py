@@ -266,6 +266,16 @@ def test_statement_rows_count_rescission_lines_with_a_committee_figure():
             "Memo (Sec 111) (rescission)....      (-1)      (-2)      (-3)      (-4)      (-5)",
             f"Rescission, Named Account..............{_CELLS}",
             f"Unobligated balances rescission (Sec 112){_CELLS}",
+            f"Misspelt (Sec 113) (recission).........{_CELLS}",
+            # An indented detail row, under an account wrapped onto a second line.
+            "Account wrapped onto              1       2       3       4       5",
+            " two lines..............................",
+            f"    Offsetting collections.............{_CELLS}",
+            f"    Rescission.........................{_CELLS}",
+            # The report's own totals and memo rows restate detail rows.
+            f"        Subtotal (rescission)..........{_CELLS}",
+            "    Rescissions........................      (-1)      (-2)      (-3)      (-4)      (-5)",
+            "                   DISCRETIONARY RESCISSIONS",
             "              TITLE II--OTHER",
             f"Elsewhere (Sec 201) (rescission).......{_CELLS}",
         ]
@@ -281,9 +291,18 @@ def test_statement_rows_count_rescission_lines_with_a_committee_figure():
         "Unclosed (Sec 110) (rescission",
         "Rescission, Named Account",
         "Unobligated balances rescission (Sec 112)",
+        "Misspelt (Sec 113) (recission)",
+        "Account wrapped onto two lines › Rescission",
     ]
+    assert rows.counted_thousands == 9 * -4_000 - 452
     assert rows.not_recommended == ["Blank (Sec 102) (rescission)"]
-    assert [line.split(" (")[0] for line in rows.unparsed] == ["Group", "Four columns", "A note on a", "Memo"]
+    assert [line.split(" (")[0] for line in rows.unparsed] == ["Group", "Four columns", "A note on a"]
+    assert rows.excluded == [
+        "A note on a (rescission) in prose › Total, rescissions (rescission)  -4,000",
+        "Memo (Sec 111) (rescission)  (-3)",
+        "Account wrapped onto two lines › Subtotal (rescission)  -4,000",
+        "Account wrapped onto two lines › Rescissions  (-3)",
+    ]
     # With no title, for a statement whose titles the reader does not recognise: all of it.
     assert statement_rows(report, None).counted == [*rows.counted, "Elsewhere (Sec 201) (rescission)"]
 
@@ -329,6 +348,26 @@ def test_statement_rows_count_rescission_rows_the_reader_cannot_read():
         "Rescission, Debt Restructuring",
         "Rescission, International Narcotics Control and Law Enforcement",
     } <= set(counted)
+    # "recission", and detail rows indented under their account; each counted once.
+    for slug, title, labels in [
+        ("agriculture", "GENERAL PROVISIONS", ["WIC (recission)", "Summer EBT (recission)", "RCDG (recission)"]),
+        (
+            "financial_services",
+            "DISTRICT OF COLUMBIA",
+            ["Federal Payment for Defender Services in District of Columbia Courts › Rescission"],
+        ),
+        (
+            "energy_water",
+            "DEPARTMENT OF ENERGY",
+            [
+                "DNN (rescission) (Sec 303)",
+                "Construction Rehabilitation, Operation and Maintenance, Western Area Power Administration"
+                " › Rescission",
+            ],
+        ),
+    ]:
+        report = BY_SLUG[slug].report_html_path.read_bytes().decode("utf-8")
+        assert sorted(statement_rows(extract_pre_text(report), title).counted) == sorted(labels), slug
 
 
 @pytest.mark.slow
