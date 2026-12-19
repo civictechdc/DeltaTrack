@@ -305,13 +305,17 @@ def _exit_status(argv: list[str]) -> object:
     return 0
 
 
+@pytest.mark.parametrize("to_file", [True, False], ids=["to-file", "to-stdout"])
 @pytest.mark.parametrize("fmt", ["html", "json"])
-def test_any_declined_document_is_reported_verbatim_with_the_decline_status(tmp_path, monkeypatch, capsys, fmt):
+def test_any_declined_document_is_reported_verbatim_with_the_decline_status(
+    tmp_path, monkeypatch, capsys, fmt, to_file
+):
     """Whatever the engine declines, and with whatever message, the command passes it on.
 
     The enrolled print is one decline among several (an image-only scan is another), so
     the command must not key on one file or one wording: the compare step here declines
-    two placeholder files with a message no real decline uses.
+    two placeholder files with a message no real decline uses. Without ``-o`` stdout is
+    the report (``./diff_pdf.py a.pdf b.pdf > report.html``), so nothing may land there.
     """
     import deltatrack.compare.pdf as pdf_compare
 
@@ -324,7 +328,7 @@ def test_any_declined_document_is_reported_verbatim_with_the_decline_status(tmp_
     old, new, out = tmp_path / "old.pdf", tmp_path / "new.pdf", tmp_path / f"report.{fmt}"
     old.write_bytes(b"%PDF-1.4")
     new.write_bytes(b"%PDF-1.4")
-    argv = [str(old), str(new), "--format", fmt, "-o", str(out)]
+    argv = [str(old), str(new), "--format", fmt, *(["-o", str(out)] if to_file else [])]
 
     status = _exit_status(argv)
     captured = capsys.readouterr()
@@ -335,12 +339,13 @@ def test_any_declined_document_is_reported_verbatim_with_the_decline_status(tmp_
     assert not out.exists()
 
 
-@pytest.mark.parametrize("crash", [RuntimeError, ValueError])
+@pytest.mark.parametrize("crash", [RuntimeError, ValueError, FileNotFoundError])
 def test_a_crash_in_the_compare_step_is_not_reported_as_a_decline(tmp_path, monkeypatch, capsys, crash):
     """The other direction: a failure that is not a decline must not exit 3.
 
     ``UnsupportedLayoutError`` is a ``ValueError``, so a handler widened to that, or to
-    ``Exception``, would tell a script "declined" about a crash it should see as one.
+    ``Exception``, would tell a script "declined" about a crash it should see as one; a
+    missing or unreadable input (``OSError``) is a crash too, not a decline.
     """
     import deltatrack.compare.pdf as pdf_compare
 
