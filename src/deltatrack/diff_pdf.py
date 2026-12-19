@@ -1410,10 +1410,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
     # Imported here, not at module scope: compare.pdf imports this module.
     from deltatrack.compare.pdf import UnsupportedLayoutError
 
-    args = build_parser().parse_args(argv)
     labels = {"v1_label": args.v1_label, "v2_label": args.v2_label}
     try:
         if args.format == "html":

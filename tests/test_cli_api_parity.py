@@ -36,6 +36,7 @@ committed and manifested in both formats, so these fail closed rather than skipp
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,7 @@ from pathlib import Path
 import pytest
 
 from deltatrack.diff_bill import build_parser, cmd_compare
+from deltatrack.diff_pdf import build_parser as diff_pdf_parser
 from deltatrack.diff_pdf import main as diff_pdf_main
 from tests.corpus_paths import FIXTURES_DIR
 
@@ -331,3 +333,39 @@ def test_any_declined_document_is_reported_verbatim_with_the_decline_status(tmp_
     assert captured.err.strip() == message
     assert captured.out == ""
     assert not out.exists()
+
+
+@pytest.mark.parametrize("crash", [RuntimeError, ValueError])
+def test_a_crash_in_the_compare_step_is_not_reported_as_a_decline(tmp_path, monkeypatch, capsys, crash):
+    """The other direction: a failure that is not a decline must not exit 3.
+
+    ``UnsupportedLayoutError`` is a ``ValueError``, so a handler widened to that, or to
+    ``Exception``, would tell a script "declined" about a crash it should see as one.
+    """
+    import deltatrack.compare.pdf as pdf_compare
+
+    message = "A made-up crash inside the compare step."
+    raised = crash(message)
+
+    def fail(*_args, **_kwargs):
+        raise raised
+
+    monkeypatch.setattr(pdf_compare, "_extract_and_diff", fail)
+    old, new, out = tmp_path / "old.pdf", tmp_path / "new.pdf", tmp_path / "report.html"
+    old.write_bytes(b"%PDF-1.4")
+    new.write_bytes(b"%PDF-1.4")
+
+    status = _exit_status([str(old), str(new), "-o", str(out)])
+    captured = capsys.readouterr()
+
+    assert status is raised, repr(status)
+    assert message not in captured.err
+    assert not out.exists()
+
+
+def test_the_help_documents_the_decline_exit_status():
+    """``--help`` names exit status 3 for a declined document; whitespace is normalised
+    because argparse rewraps the epilog to the terminal width."""
+    text = " ".join(diff_pdf_parser().format_help().split())
+
+    assert re.search(r"\b3\b[^,.;]*\bdeclin", text), text
