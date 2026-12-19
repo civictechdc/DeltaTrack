@@ -20,9 +20,9 @@ browser build of the engine cannot load.
 A saved document is also rendered with the PDF library blocked, and what the render
 loaded is checked against the same allowlist.
 
-The engine side has three known exceptions: the command-line entry points inside
+The engine side has four known exceptions: the command-line entry points inside
 ``diff_bill`` and ``diff_pdf`` import ``compare/`` from inside a function, a cycle #62
-tracks. They are named below by file, function and module, so a fourth is a decision
+tracks. They are named below by file, function and module, so a fifth is a decision
 and the list must shrink when #62 moves them.
 
 **The viewer's roster is an allowlist.** Every ``deltatrack`` module the viewer loads must
@@ -119,6 +119,8 @@ ENGINE_CLI_IMPORTS = frozenset(
         ("deltatrack.diff_bill", "cmd_compare", "deltatrack.compare.xml"),
         ("deltatrack.diff_pdf", "render_pdf_diff_html", "deltatrack.compare.pdf"),
         ("deltatrack.diff_pdf", "render_pdf_diff_json", "deltatrack.compare.pdf"),
+        # `main` catches the decline `compare.pdf` raises, to report it without a traceback.
+        ("deltatrack.diff_pdf", "main", "deltatrack.compare.pdf"),
     }
 )
 

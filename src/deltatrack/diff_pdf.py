@@ -1377,10 +1377,20 @@ def render_pdf_diff_json(
     )
 
 
+# Neither success (0), an unexpected failure (1, a traceback) nor a usage error (2,
+# argparse), so a script can tell "this document can't be diffed" from a crash.
+DECLINED_EXIT_STATUS = 3
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Diff two PDF bill versions and produce an HTML diff page "
         "(full-bill view, search, and export included) or the canonical diff JSON.",
+        epilog=(
+            f"Exit status: 0 success, 1 unexpected failure, 2 usage error, {DECLINED_EXIT_STATUS} a "
+            "document DeltaTrack declines to diff (e.g. an enrolled bill or an image-only scan), "
+            "with the reason on stderr."
+        ),
     )
     parser.add_argument("v1_pdf", type=Path, help="Path to the older PDF")
     parser.add_argument("v2_pdf", type=Path, help="Path to the newer PDF")
@@ -1400,12 +1410,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Imported here, not at module scope: compare.pdf imports this module.
+    from deltatrack.compare.pdf import UnsupportedLayoutError
+
     args = build_parser().parse_args(argv)
     labels = {"v1_label": args.v1_label, "v2_label": args.v2_label}
-    if args.format == "html":
-        output = render_pdf_diff_html(args.v1_pdf, args.v2_pdf, **labels)
-    else:
-        output = json.dumps(render_pdf_diff_json(args.v1_pdf, args.v2_pdf, **labels), indent=2)
+    try:
+        if args.format == "html":
+            output = render_pdf_diff_html(args.v1_pdf, args.v2_pdf, **labels)
+        else:
+            output = json.dumps(render_pdf_diff_json(args.v1_pdf, args.v2_pdf, **labels), indent=2)
+    except UnsupportedLayoutError as exc:
+        # The same message the web endpoint returns as its 422 detail: it is written for
+        # the user, so a decline reads as one rather than as a traceback.
+        print(exc.message, file=sys.stderr)
+        raise SystemExit(DECLINED_EXIT_STATUS)
     if args.output:
         args.output.write_text(output, encoding="utf-8")
         print(f"Wrote {args.output}", file=sys.stderr)
