@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -238,3 +240,94 @@ def test_the_command_output_validates_against_the_published_schema(tmp_path, unp
 
     old, new = unprefixed_pair
     jsonschema.validate(json.loads(_cli_json(tmp_path, old, new)), json.loads(SCHEMA.read_text()))
+
+
+# ---------- A declined document: the same message on both surfaces ----------
+
+DECLINED_DIR = FIXTURES_DIR / "115-hr-5895"
+
+
+def _endpoint_decline(old: Path, new: Path, output: str) -> str:
+    """The 422 ``detail`` ``POST /api/compare`` returns when it declines the pair."""
+    from fastapi.testclient import TestClient
+
+    from web.app import app
+
+    with open(old, "rb") as start, open(new, "rb") as end:
+        response = TestClient(app).post(
+            f"/api/compare?format=pdf&output={output}",
+            files={
+                "start_file": (old.name, start, "application/pdf"),
+                "end_file": (new.name, end, "application/pdf"),
+            },
+        )
+    assert response.status_code == 422, response.text
+    return response.json()["detail"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("fmt", ["html", "json"])
+def test_the_command_declines_an_enrolled_print_with_the_endpoints_message(tmp_path, fmt):
+    """`./diff_pdf.py` on a declined document: the endpoint's message, a decline exit status.
+
+    Run as a real process, because the exit status is the contract a script reads and
+    only the process boundary shows it: a test of ``main()``'s return value stays green
+    while the wrapper drops it. Exit 3 is neither success (0), an unexpected failure (1,
+    which a traceback gives) nor a usage error (2, argparse). The message is compared to
+    the endpoint's 422 ``detail`` for the same pair, so the two surfaces cannot drift.
+    """
+    old, new = DECLINED_DIR / "1_reported-in-house.pdf", DECLINED_DIR / "5_enrolled-bill.pdf"
+    out = tmp_path / f"report.{fmt}"
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "diff_pdf.py"), str(old), str(new), "--format", fmt, "-o", str(out)],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 3, result.stderr
+    assert result.returncode not in (0, 1, 2)
+    assert "Traceback" not in result.stderr
+    assert result.stderr.strip() == _endpoint_decline(old, new, fmt)
+    assert result.stdout == ""
+    assert not out.exists()
+
+
+def _exit_status(argv: list[str]) -> object:
+    """What ``main()`` hands the process: its ``SystemExit`` code, else what escaped it."""
+    try:
+        diff_pdf_main(argv)
+    except SystemExit as exc:
+        return exc.code
+    except Exception as exc:
+        return exc
+    return 0
+
+
+@pytest.mark.parametrize("fmt", ["html", "json"])
+def test_any_declined_document_is_reported_verbatim_with_the_decline_status(tmp_path, monkeypatch, capsys, fmt):
+    """Whatever the engine declines, and with whatever message, the command passes it on.
+
+    The enrolled print is one decline among several (an image-only scan is another), so
+    the command must not key on one file or one wording: the compare step here declines
+    two placeholder files with a message no real decline uses.
+    """
+    import deltatrack.compare.pdf as pdf_compare
+
+    message = "A made-up decline: \u00a7 7 of this document cannot be compared."
+
+    def decline(*_args, **_kwargs):
+        raise pdf_compare.UnsupportedLayoutError(message)
+
+    monkeypatch.setattr(pdf_compare, "_extract_and_diff", decline)
+    old, new, out = tmp_path / "old.pdf", tmp_path / "new.pdf", tmp_path / f"report.{fmt}"
+    old.write_bytes(b"%PDF-1.4")
+    new.write_bytes(b"%PDF-1.4")
+    argv = [str(old), str(new), "--format", fmt, "-o", str(out)]
+
+    status = _exit_status(argv)
+    captured = capsys.readouterr()
+
+    assert status == 3, repr(status)
+    assert captured.err.strip() == message
+    assert captured.out == ""
+    assert not out.exists()
