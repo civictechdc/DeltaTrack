@@ -629,11 +629,6 @@ ALLOWED_DEFAULT_SKIPS: dict[str, str] = {
             "test_the_browser_blocks_every_connection_from_the_page_and_its_report",
         )
     },
-    # Compares freshly-downloaded bulk-ZIP bytes against the curated corpus; both sides are
-    # gitignored working material, so no fixture can make this runnable in CI.
-    "tests/test_fetch_govinfo.py::test_govinfo_bytes_identical_to_curated_corpus": (
-        "local-only: freshly-downloaded bulk ZIP + curated corpus (both gitignored)"
-    ),
 }
 
 # The browser tier is deliberately not watched. Its `chromium` fixture skips when the

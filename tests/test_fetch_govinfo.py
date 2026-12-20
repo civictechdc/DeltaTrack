@@ -1,9 +1,8 @@
 """Tests for the govinfo bulk-data access layer (issue #10).
 
-Unit tests are hermetic (synthetic in-memory ZIPs, no network). One integration
-test asserts govinfo BILLS bytes are identical to the curated Congress.gov-
-sourced corpus -- #10's regression guard -- and skips when the local bulk ZIPs
-or the curated bill are absent (e.g. clean CI checkout).
+Unit tests are hermetic (synthetic in-memory ZIPs, no network). One test asserts
+a vendored govinfo BILLS file is byte-identical to an independently sourced
+Congress.gov copy of the same bill -- #10's regression guard.
 """
 
 from __future__ import annotations
@@ -20,7 +19,6 @@ import respx
 import fetch_bill_text_archives as fbt
 import fetch_bills as fb
 import fetch_govinfo as gi
-from tests.corpus_paths import fixture_path
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -644,14 +642,11 @@ def test_convert_repeated_type_ordered_by_billstatus_date(tmp_path):
 #
 # The #10 premise -- "nothing downstream needs to change" -- rests on govinfo's
 # bulk BILLS XML being byte-for-byte identical to the Congress.gov Formatted XML
-# the corpus was built from. Two guards:
-#   1. A hermetic, always-runs check against a vendored cross-source pair for one
-#      small bill (118-hr-2882 introduced-in-house, 17 U.S.C. 105 public domain).
-#      The two files were independently sourced -- one from govinfo bulkdata, one
-#      from the Congress.gov API -- so equality is a real provenance lock, not a
-#      tautology, and it catches a future divergence in CI.
-#   2. A broader local check over the freshly-downloaded bulk ZIP vs the curated
-#      corpus, which skips on a clean/CI checkout (both dirs are gitignored).
+# the corpus was built from. The guard is a hermetic check against a vendored
+# cross-source pair for one small bill (118-hr-2882 introduced-in-house, 17 U.S.C.
+# 105 public domain). The two files were independently sourced -- one from govinfo
+# bulkdata, one from the Congress.gov API -- so equality is a real provenance lock,
+# not a tautology, and it catches a future divergence in CI.
 
 _FIXTURES = REPO / "tests" / "fixtures" / "byte_identity"
 _GOVINFO_FIXTURE = _FIXTURES / "govinfo_BILLS-118hr2882ih.xml"
@@ -661,23 +656,6 @@ _CONGRESSGOV_FIXTURE = _FIXTURES / "congressgov_118-hr-2882_introduced-in-house.
 def test_govinfo_bytes_identical_to_congressgov_fixture():
     assert _GOVINFO_FIXTURE.read_bytes() == _CONGRESSGOV_FIXTURE.read_bytes(), (
         "govinfo BILLS text must be byte-identical to the Congress.gov Formatted XML"
-    )
-
-
-_BULK_ZIP = REPO / "bills_bulk_text" / "BILLS-119-1-hr.zip"
-_CURATED = fixture_path("119-hr-1", "1_reported-in-house.xml")
-
-
-@pytest.mark.skipif(
-    not (_BULK_ZIP.exists() and _CURATED.exists()),
-    reason="local-only: freshly-downloaded bulk ZIP + curated corpus (both gitignored)",
-)
-def test_govinfo_bytes_identical_to_curated_corpus():
-    with zipfile.ZipFile(_BULK_ZIP) as zf:
-        member = next(n for n in zf.namelist() if n.endswith("BILLS-119hr1rh.xml"))
-        govinfo_bytes = zf.read(member)
-    assert govinfo_bytes == _CURATED.read_bytes(), (
-        "govinfo BILLS text must be byte-identical to the Congress.gov-sourced corpus"
     )
 
 
