@@ -302,6 +302,36 @@ class TestFetchTextVersions:
         assert result[2]["type"] == "Public Law"
 
     @respx.mock
+    def test_same_day_versions_follow_the_legislative_path(self):
+        # The code comes from a format URL whatever the type says, else from the type.
+        # Times of day are ignored, as on the govinfo path.
+        url = "https://www.congress.gov/115/bills/hr3823/BILLS-115hr3823{}".format
+        api_response = [
+            {"date": "2017-09-28T16:00:00Z", "type": "Public Law", "formats": []},
+            {"date": None, "type": "Enrolled Bill", "formats": []},
+            {"date": "2017-09-28T04:00:00Z", "type": "Amended", "formats": [{"type": "PDF", "url": url("eas.pdf")}]},
+            {"date": "2017-09-28T04:00:00Z", "type": "Received in Senate", "formats": None},
+            {
+                "date": "2017-09-28T05:00:00Z",
+                "type": "Passed",
+                "formats": [{"type": "Formatted XML", "url": url("eh.xml")}],
+            },
+        ]
+        respx.get("https://api.congress.gov/v3/bill/115/hr/3823/text").respond(
+            200,
+            json={"textVersions": api_response, "pagination": {"count": 5}},
+        )
+        with httpx.Client() as client:
+            result = fetch_text_versions(client, 115, "hr", 3823, api_key=TEST_API_KEY)
+        assert [v["type"] for v in result] == [
+            "Passed",
+            "Received in Senate",
+            "Amended",
+            "Enrolled Bill",
+            "Public Law",
+        ]
+
+    @respx.mock
     def test_returns_empty_list_when_no_versions(self):
         respx.get("https://api.congress.gov/v3/bill/118/hr/9999/text").respond(
             200,

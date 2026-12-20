@@ -10,16 +10,13 @@ Downloads the per-(congress, session, type) BILLS ZIPs from govinfo bulk data
 (no API key, no rate limit), then converts them into the corpus layout the diff
 pipeline reads: ``bills/<congress>-<type>-<number>/<index>_<version-slug>.xml``.
 
-Versions are ordered by the BILLSTATUS date alone (``gi.order_versions``), the
-authority the per-bill fetch path now shares via the govinfo source (#10 step 6,
-landed): ``fetch_bills.enumerate_bill_versions`` routes ``--source govinfo``
-through ``fetch_govinfo.enumerate_versions``, which uses this same ordering, so a
-bill numbers identically however it was fetched. (The ``--source api`` path,
-``fetch_text_versions``, is also date-first but breaks ties by display-name
-rather than tier+code, so cross-source numbering can still diverge on ties.)
-``--min-versions`` selects the use case: 1
-(default) keeps every bill -- the general fetch #10 wants; 2+ keeps only bills
-matchable across versions -- the #170 test corpus.
+Versions are ordered by BILLSTATUS date, and by legislative path within a day
+(``gi.order_versions``). Both per-bill sources in ``fetch_bills.py`` (govinfo and
+the Congress.gov API) sort by the same rule, ``gi.sort_by_path``.
+
+``--min-versions`` selects the use case: 1 (default) keeps every bill -- the
+general fetch #10 wants; 2+ keeps only bills matchable across versions -- the #170
+test corpus.
 """
 
 from __future__ import annotations
@@ -169,10 +166,10 @@ def convert_archives(
     filter. Versions order by their BILLSTATUS date via :func:`gi.order_versions`
     (the single authority). ``billstatus_dir`` supplies those dates -- the CLI
     defaults it to ``bills/``, but the function default is ``None``. With no (or
-    incomplete) BILLSTATUS ZIPs a bill has no dates and falls back to tier-then-
-    code order; that is a real mis-ordering risk, so it is COUNTED
+    incomplete) BILLSTATUS ZIPs a bill has no dates and falls back to legislative-
+    path order; that is a real mis-ordering risk, so it is COUNTED
     (``bills_without_billstatus``) and warned on stderr rather than left silent.
-    Undated versions sort to the bill's latest date, tie-broken by tier then code.
+    Undated versions sort to the bill's latest date, tie-broken by legislative path.
 
     Every bill directory this function *builds* also gets its XML-less gap marker
     written or cleared from the same BILLSTATUS metadata (#254), so a bulk-built
@@ -185,7 +182,7 @@ def convert_archives(
     date_index, gap_index = gi.build_billstatus_indexes(billstatus_dir) if billstatus_dir else ({}, {})
     if not date_index:
         print(
-            "  WARNING: no BILLSTATUS dates loaded -- every version orders by tier-then-code "
+            "  WARNING: no BILLSTATUS dates loaded -- every version orders by legislative path "
             "only, not by date. Point --billstatus-dir at a dir of BILLSTATUS ZIPs.",
             file=sys.stderr,
         )
@@ -234,7 +231,7 @@ def convert_archives(
             try:
                 bill_dates = date_index.get(bill_id, {})
                 # A bill with no BILLSTATUS entry at all (e.g. its type's ZIP was not
-                # supplied) has zero dates, so its versions order by tier-then-code
+                # supplied) has zero dates, so its versions order by legislative path
                 # only. That is a silent mis-ordering risk unless surfaced -- count it.
                 # (A dated bill's individual undated version, e.g. enrolled, is the
                 # normal null->max case and is NOT flagged here.)
@@ -249,7 +246,9 @@ def convert_archives(
                 for code, (zp, member) in code_refs.items():
                     name, _tier = gi.resolve_code(code)
                     members[code] = (name, open_zips[zp].read(member))
-                ordered = gi.order_versions((code, bill_dates.get(code, "")) for code in members)
+                ordered = gi.order_versions(
+                    ((code, bill_dates.get(code, "")) for code in members), bill_id.split("-")[1]
+                )
 
                 bill_dir.mkdir(parents=True, exist_ok=True)
                 for idx, (code, _date, _tier) in enumerate(ordered, 1):
@@ -288,7 +287,7 @@ def convert_archives(
     if stats.get("bills_without_billstatus"):
         print(
             f"  WARNING: {stats['bills_without_billstatus']} bill(s) had no BILLSTATUS metadata "
-            "and were ordered by tier-then-code, not date (check --billstatus-dir coverage).",
+            "and were ordered by legislative path, not date (check --billstatus-dir coverage).",
             file=sys.stderr,
         )
     print(f"  version-count histogram (versions -> #bills): {dict(sorted(version_hist.items()))}", file=sys.stderr)

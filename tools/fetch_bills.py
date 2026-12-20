@@ -116,16 +116,19 @@ def format_version_list(versions: list[dict]) -> str:
 def fetch_text_versions(
     client: httpx.Client, congress: int, bill_type: str, number: int, *, api_key: str
 ) -> list[dict]:
-    """Fetch all text versions for a bill, in chronological order (oldest first)."""
+    """Fetch all text versions for a bill, in chronological order (oldest first).
+
+    Same order as the govinfo source (:func:`fetch_govinfo.sort_by_path`). A Public or
+    Private Law has no bill-text code, so it follows the enrolled bill of its day.
+    """
     path = f"/bill/{congress}/{bill_type}/{number}/text"
     data = api_get(client, path, api_key=api_key, params={"format": "json"})
-    versions = data.get("textVersions", [])
-    # Sort chronologically (oldest first). Null-dated versions (e.g. Enrolled Bill)
-    # get the max date so they sort alongside the latest entries, with type name
-    # as tiebreaker (Enrolled Bill < Public Law alphabetically).
-    max_date = max((v.get("date") for v in versions if v.get("date")), default="")
-    versions.sort(key=lambda v: (v.get("date") or max_date, v.get("type", "")))
-    return versions
+
+    def code_and_date(version: dict) -> tuple[str | None, str | None]:
+        urls = (fmt.get("url") for fmt in version.get("formats") or [])
+        return gi.version_code(urls, version.get("type")), version.get("date")
+
+    return gi.sort_by_path(data.get("textVersions", []), bill_type, code_and_date)
 
 
 def enumerate_bill_versions(
