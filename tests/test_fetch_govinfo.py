@@ -218,14 +218,14 @@ def test_order_versions_sorts_by_date_over_tier():
     # (tier 1) last. Date-primary yields [eh, rh, ih]; a tier-primary sort (or one
     # that ignored the date argument) would give [ih, rh, eh]. Proves the date is
     # the primary key.
-    ordered = gi.order_versions([("eh", "2025-01-01"), ("rh", "2025-02-01"), ("ih", "2025-03-01")])
+    ordered = gi.order_versions([("eh", "2025-01-01"), ("rh", "2025-02-01"), ("ih", "2025-03-01")], "hr")
     assert [code for code, _d, _t in ordered] == ["eh", "rh", "ih"]
 
 
 def test_order_versions_undated_sorts_to_max_date_last():
-    # enr has no date -> null->max places it at the bill's latest date, and its
-    # tier (5) then puts it last rather than first (the enrolled-bill trap).
-    ordered = gi.order_versions([("enr", ""), ("ih", "2025-01-01"), ("rh", "2025-02-01")])
+    # enr has no date -> null->max places it at the bill's latest date, where the
+    # tie-break puts it last rather than first (the enrolled-bill trap).
+    ordered = gi.order_versions([("enr", ""), ("ih", "2025-01-01"), ("rh", "2025-02-01")], "hr")
     assert [code for code, _d, _t in ordered] == ["ih", "rh", "enr"]
 
 
@@ -233,18 +233,49 @@ def test_order_versions_truncates_datetime_to_date_for_tie_break():
     # A BILLSTATUS full datetime and a bare date on the same day must compare equal
     # (both truncate to YYYY-MM-DD) and fall through to the tier tie-break, not sort
     # by string length. es (tier 4) before pap (tier 5) on the shared day.
-    ordered = gi.order_versions([("pap", "2025-03-20"), ("es", "2025-03-20T04:00:00Z")])
+    ordered = gi.order_versions([("pap", "2025-03-20"), ("es", "2025-03-20T04:00:00Z")], "s")
     assert [code for code, _d, _t in ordered] == ["es", "pap"]
 
 
 def test_order_versions_same_date_and_tier_breaks_by_code():
-    # eas and eas2 share slug and tier; a same-date pair stays deterministic by code.
-    ordered = gi.order_versions([("eas2", "2025-07-01"), ("eas", "2025-07-01")])
-    assert [code for code, _d, _t in ordered] == ["eas", "eas2"]
+    # cps and es are both the Senate's passage at tier 4, so the code keeps the pair
+    # deterministic.
+    ordered = gi.order_versions([("es", "2025-07-01"), ("cps", "2025-07-01")], "s")
+    assert [code for code, _d, _t in ordered] == ["cps", "es"]
+
+
+@pytest.mark.parametrize(
+    ("bill_type", "path"),
+    [
+        # Same-day versions of real bills, in the order the bill travelled.
+        pytest.param("hr", "eh rds eas", id="115-hr-3823"),
+        pytest.param("hr", "eh rfs", id="115-hr-218"),
+        pytest.param("hr", "eh pcs", id="115-hr-2"),
+        pytest.param("hr", "ih cph eh rds enr", id="116-hr-7440"),
+        pytest.param("hr", "rh rfs", id="117-hr-2931"),
+        pytest.param("hr", "pcs eas enr", id="117-hr-1868"),
+        pytest.param("hr", "eas pap enr", id="115-hr-2810"),
+        pytest.param("hr", "eas pp enr", id="113-hr-933"),
+        pytest.param("hjres", "eh pcs", id="116-hjres-30"),
+        pytest.param("s", "es rfh enr", id="115-s-447"),
+        pytest.param("s", "rs es", id="117-s-1143"),
+        pytest.param("s", "eah eas enr", id="117-s-2089"),
+        # Constructed: the whole path on one day, through both rounds of amendments.
+        pytest.param("hr", "ih sc rh eh hds rfs eas res pap hdh rdh rfh eah reah eas2 eah2 enr renr", id="house-bill"),
+        pytest.param(
+            "s", "is sc rs es pap pp hdh rfh eah reah hds rds rfs eas res eah2 eas2 enr renr", id="senate-bill"
+        ),
+        pytest.param("hr", "eh pcs rhuc", id="returned-to-the-house"),
+    ],
+)
+def test_order_versions_same_day_follows_the_legislative_path(bill_type, path):
+    codes = path.split()
+    ordered = gi.order_versions([(code, "2025-07-01") for code in reversed(codes)], bill_type)
+    assert [code for code, _d, _t in ordered] == codes
 
 
 def test_order_versions_empty_input():
-    assert gi.order_versions([]) == []
+    assert gi.order_versions([], "hr") == []
 
 
 # ---- conversion: BILLSTATUS-only ordering + min_versions filter -------------
@@ -307,8 +338,8 @@ def _billstatus_zip(path: Path, congress, btype, num, versions):
 def test_convert_orders_by_date_and_places_undated_last(tmp_path):
     zip_dir = tmp_path / "zips"
     zip_dir.mkdir()
-    # 999hr1: ih, rh, eas2 dated in BILLSTATUS; enr absent -> undated -> sorts last
-    # via max_date + tier.
+    # 999hr1: ih, rh, eas2 dated in BILLSTATUS; enr absent -> undated -> max_date,
+    # where it sorts after eas2.
     _write_zip(
         zip_dir / "BILLS-999-1-hr.zip",
         [
@@ -411,10 +442,10 @@ def test_convert_skips_existing_dirs(tmp_path):
     assert stats.get("bills_written", 0) == 0
 
 
-def test_billstatus_date_places_engrossed_before_placed_on_calendar(tmp_path):
-    # The real 119-hr-1 shape: engrossed-in-house's date puts it mid-sequence.
-    # Without BILLSTATUS (no date at all) it would sort last by tier alone, after
-    # placed-on-calendar-senate -- so BILLSTATUS is load-bearing, not cosmetic.
+def test_billstatus_date_places_engrossed_before_reported(tmp_path):
+    # The real 117-hr-2931 shape: the reported print is dated the day after the House
+    # passed the bill. Without BILLSTATUS (no date at all) the legislative path puts
+    # reported-in-house first -- so BILLSTATUS is load-bearing, not cosmetic.
     zip_dir = tmp_path / "zips"
     zip_dir.mkdir()
     _write_zip(
@@ -422,16 +453,16 @@ def test_billstatus_date_places_engrossed_before_placed_on_calendar(tmp_path):
         [
             _member(999, "hr", 5, "ih"),
             _member(999, "hr", 5, "eh"),
-            _member(999, "hr", 5, "pcs"),
+            _member(999, "hr", 5, "rh"),
         ],
     )
-    # No billstatus_dir: every version is undated -> tier order puts eh (4) last.
+    # No billstatus_dir: every version is undated -> path order puts eh last.
     out_none = tmp_path / "none"
     fbt.convert_archives(zip_dir, out_none, min_versions=2, billstatus_dir=None)
     names_none = sorted(p.name for p in (out_none / "999-hr-5").glob("*.xml"))
-    assert names_none.index("3_engrossed-in-house.xml") > names_none.index("2_placed-on-calendar-senate.xml")
+    assert names_none == ["1_introduced-in-house.xml", "2_reported-in-house.xml", "3_engrossed-in-house.xml"]
 
-    # With BILLSTATUS dates, eh (2025-05-22) sorts between ih and pcs.
+    # With BILLSTATUS dates, eh (2025-05-22) sorts between ih and rh.
     bs_dir = tmp_path / "billstatus"
     bs_dir.mkdir()
     _billstatus_zip(
@@ -442,7 +473,7 @@ def test_billstatus_date_places_engrossed_before_placed_on_calendar(tmp_path):
         [
             ("Introduced in House", "2025-05-20", "ih"),
             ("Engrossed in House", "2025-05-22", "eh"),
-            ("Placed on Calendar Senate", "2025-06-28", "pcs"),
+            ("Reported in House", "2025-05-23", "rh"),
         ],
     )
     out = tmp_path / "with"
@@ -450,7 +481,7 @@ def test_billstatus_date_places_engrossed_before_placed_on_calendar(tmp_path):
     assert sorted(p.name for p in (out / "999-hr-5").glob("*.xml")) == [
         "1_introduced-in-house.xml",
         "2_engrossed-in-house.xml",
-        "3_placed-on-calendar-senate.xml",
+        "3_reported-in-house.xml",
     ]
 
 
@@ -466,8 +497,8 @@ def test_billstatus_join_survives_type_name_divergence(tmp_path):
     # that aliasing it later trips this test loudly rather than silently defanging it.
     #
     # rs is deliberately dated AFTER es so the working code-join and a broken
-    # name-join produce DIFFERENT orders (else tier alone reproduces the result and
-    # the test proves nothing): a working join dates rs 2025-03-20, sorting it last
+    # name-join produce DIFFERENT orders (else the tie-break alone reproduces the result
+    # and the test proves nothing): a working join dates rs 2025-03-20, sorting it last
     # (is, es, rs); a name-join leaves rs dateless -> null->max at 2025-02-05, where
     # its tier 3 lands it BEFORE es tier 4 (is, rs, es).
     unmapped_rs_name = "Reported to Senate Calendar"  # synthetic; must stay unmapped
@@ -546,7 +577,8 @@ def test_billstatus_urlless_item_falls_back_to_name(tmp_path):
     # Some BILLSTATUS items carry a <type> + <date> but no format URL (govinfo
     # hasn't published one). The code must still be recovered from the display
     # name, or engrossed-in-house -- which relies on this fallback -- would drop
-    # out of the index and sort last. Real cases: 117-hr-5705, 119-hr-6703.
+    # out of the index and sort last, on rh's later date. Real cases: 117-hr-5705,
+    # 119-hr-6703.
     zip_dir = tmp_path / "zips"
     zip_dir.mkdir()
     _write_zip(
@@ -554,20 +586,20 @@ def test_billstatus_urlless_item_falls_back_to_name(tmp_path):
         [
             _member(999, "hr", 10, "ih"),
             _member(999, "hr", 10, "eh"),
-            _member(999, "hr", 10, "rfs"),
+            _member(999, "hr", 10, "rh"),
         ],
     )
     bs_dir = tmp_path / "billstatus"
     bs_dir.mkdir()
-    # ih and rfs carry URLs; the eh item has a date but NO format URL -> its code is
+    # ih and rh carry URLs; the eh item has a date but NO format URL -> its code is
     # recovered from the display name so it still lands in the date index.
     items = (
         "<item><type>Introduced in House</type><date>2025-01-03T05:00:00Z</date><formats><item>"
         "<url>https://www.govinfo.gov/content/pkg/BILLS-999hr10ih/xml/BILLS-999hr10ih.xml</url>"
         "</item></formats></item>"
         "<item><type>Engrossed in House</type><date>2025-02-10T05:00:00Z</date></item>"
-        "<item><type>Referred in Senate</type><date>2025-04-01T05:00:00Z</date><formats><item>"
-        "<url>https://www.govinfo.gov/content/pkg/BILLS-999hr10rfs/xml/BILLS-999hr10rfs.xml</url>"
+        "<item><type>Reported in House</type><date>2025-04-01T05:00:00Z</date><formats><item>"
+        "<url>https://www.govinfo.gov/content/pkg/BILLS-999hr10rh/xml/BILLS-999hr10rh.xml</url>"
         "</item></formats></item>"
     )
     xml = (
@@ -581,7 +613,7 @@ def test_billstatus_urlless_item_falls_back_to_name(tmp_path):
     assert sorted(p.name for p in (out / "999-hr-10").glob("*.xml")) == [
         "1_introduced-in-house.xml",
         "2_engrossed-in-house.xml",  # placed by name-fallback date, not sorted last
-        "3_referred-in-senate.xml",
+        "3_reported-in-house.xml",
     ]
 
 
@@ -617,9 +649,9 @@ def test_convert_repeated_type_ordered_by_billstatus_date(tmp_path):
     )
     bs_dir = tmp_path / "billstatus"
     bs_dir.mkdir()
-    # eas2 is dated EARLIER than eas, so the BILLSTATUS date -- not the code
-    # tiebreak -- must decide their order. A date-blind sort would fall back to the
-    # code tiebreak ("eas" < "eas2") and put eas first, failing the assertion.
+    # eas2 is dated EARLIER than eas, so the BILLSTATUS date -- not the same-day
+    # tie-break -- must decide their order. A date-blind sort would fall back to the
+    # tie-break (eas2 is the later round) and put eas first, failing the assertion.
     _billstatus_zip(
         bs_dir / "999-hr.zip",
         999,
@@ -635,7 +667,7 @@ def test_convert_repeated_type_ordered_by_billstatus_date(tmp_path):
     fbt.convert_archives(zip_dir, out, min_versions=2, billstatus_dir=bs_dir)
     d = out / "999-hr-6"
     # Both share the slug; the earlier-dated eas2 gets the lower index despite
-    # sorting after eas under the code tiebreak.
+    # sorting after eas under the tie-break.
     assert b">eas2<" in (d / "2_engrossed-amendment-senate.xml").read_bytes()
     assert b">eas<" in (d / "3_engrossed-amendment-senate.xml").read_bytes()
 
@@ -805,6 +837,48 @@ def test_enumeration_orders_by_billstatus_date_not_tier():
         "Reported in House",
         "Introduced in House",
     ]
+
+
+def test_enumeration_takes_the_originating_chamber_from_the_package_id():
+    # Some BILLSTATUS files use an older schema that has <billType> and no <type>. The
+    # House amending first is what makes this a Senate bill's order.
+    items = "".join(_billstatus_item(999, "s", 1, gi.resolve_code(c)[0], "2025-07-01", c) for c in ("eas", "eah"))
+    bill = ET.fromstring(f"<bill><billType>S</billType><textVersions>{items}</textVersions></bill>")
+    assert [v["type"] for v in gi.versions_from_billstatus(bill)] == [
+        "Engrossed Amendment House",
+        "Engrossed Amendment Senate",
+    ]
+
+
+@respx.mock
+@pytest.mark.parametrize(("bill_type", "path"), [("hr", "eh rds eas eah enr"), ("s", "es rfh eah eas enr")])
+def test_same_day_versions_number_alike_on_every_fetch_path(tmp_path, bill_type, path):
+    # Passed, received and amended by both chambers on one day, enrolled undated.
+    codes = path.split()
+    expected = [gi.resolve_code(code)[0] for code in codes]
+    versions = [(gi.resolve_code(c)[0], "" if c == "enr" else "2017-09-28T04:00:00Z", c) for c in reversed(codes)]
+
+    items = "".join(_billstatus_item(999, bill_type, 1, *version) for version in versions)
+    bill = ET.fromstring(f"<bill><textVersions>{items}</textVersions></bill>")
+    assert [v["type"] for v in gi.versions_from_billstatus(bill)] == expected
+
+    _write_zip(tmp_path / f"BILLS-999-1-{bill_type}.zip", [_member(999, bill_type, 1, c) for c in reversed(codes)])
+    bs_dir = tmp_path / "billstatus"
+    bs_dir.mkdir()
+    _billstatus_zip(bs_dir / f"999-{bill_type}.zip", 999, bill_type, 1, versions)
+    fbt.convert_archives(tmp_path, tmp_path / "bills", billstatus_dir=bs_dir)
+    names = sorted(p.stem for p in (tmp_path / "bills" / f"999-{bill_type}-1").glob("*.xml"))
+    assert names == [f"{i}_{gi.sanitize(name)}" for i, name in enumerate(expected, 1)]
+
+    url = f"https://www.congress.gov/999/bills/{bill_type}1/BILLS-999{bill_type}1"
+    text_versions = [
+        {"type": name, "date": date or None, "formats": [{"type": "Formatted XML", "url": f"{url}{code}.xml"}]}
+        for name, date, code in versions
+    ]
+    respx.get(f"{fb.BASE_URL}/bill/999/{bill_type}/1/text").respond(200, json={"textVersions": text_versions})
+    with httpx.Client() as client:
+        api_versions = fb.fetch_text_versions(client, 999, bill_type, 1, api_key="test-key")
+    assert [v["type"] for v in api_versions] == expected
 
 
 def test_enumeration_output_feeds_the_download_and_display_seam():

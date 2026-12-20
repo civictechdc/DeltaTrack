@@ -31,12 +31,13 @@ from __future__ import annotations
 
 import html as _html
 import json
+import math
 import re
 import sys
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import httpx
@@ -70,15 +71,14 @@ CONTENT_BASE = "https://www.govinfo.gov/content/pkg"
 # govinfo and congress.gov diverge only in the chamber suffix ("(House)" vs " House"),
 # the existing table's no-parens style is used for consistency (parens sanitize away).
 #
-# Tier ranks how final the *text* is; it only breaks date ties and places the undated
-# enrolled/engrossed versions (see fetch_bill_text_archives.convert_archives). Tier is
+# Tier ranks how final the *text* is among one chamber's actions; _path_rank uses it to
+# order versions sharing a date, and takes the chamber from the display name. Tier is
 # our own construct (neither source publishes it), assigned by legislative stage:
-# introduce=1, refer/receive/reference/held=2, report/calendar/discharge/print=3,
-# engross/pass/agree/amend/dispose=4, enroll/print-as-passed=5. Only the ~10 codes with
-# on-disk corpus files (ih, rfs, rds, rh, rs, pcs, eh, eah, eas, enr) have load-bearing
-# tiers; the rest never appear in an appropriations bill, so their tiers are best-effort
-# stage placements (the admin/procedural codes -- ash, sas, sc, pav, pp, oph/ops, hdh/
-# hds, rhuc -- do not map cleanly to the 5 stages; #238 carries the full mapping review).
+# introduce=1, refer/receive/reference/held=2, report/calendar/discharge/order-to-print=3,
+# engross/pass/agree/amend/dispose=4, enroll/print-as-passed/public-print=5. A tier is
+# load-bearing for any code that shares a date with another. The admin/procedural codes
+# (ash, sas, sc, pav, oph/ops, hdh/hds, rhuc) do not map cleanly to the 5 stages, so
+# theirs are best-effort placements; #238 carries the full mapping review.
 VERSION_CODES: dict[str, tuple[str, int]] = {
     # -- tier 1: introduced (+ sponsorship admin, near introduction) --
     "ih": ("Introduced in House", 1),
@@ -104,7 +104,7 @@ VERSION_CODES: dict[str, tuple[str, int]] = {
     "ras": ("Referred with Amendments Senate", 2),
     "hdh": ("Held at Desk House", 2),
     "hds": ("Held at Desk Senate", 2),
-    # -- tier 3: reported / calendar / committee discharged / print --
+    # -- tier 3: reported / calendar / committee discharged / ordered to be printed --
     "rh": ("Reported in House", 3),
     "rs": ("Reported in Senate", 3),
     "pch": ("Placed on Calendar House", 3),
@@ -113,7 +113,6 @@ VERSION_CODES: dict[str, tuple[str, int]] = {
     "cds": ("Committee Discharged Senate", 3),
     "oph": ("Ordered to be Printed House", 3),
     "ops": ("Ordered to be Printed Senate", 3),
-    "pp": ("Public Print", 3),
     "pav": ("Previous Action Vitiated", 3),
     # -- tier 4: engrossed / passed / agreed / amended / floor disposition --
     "eh": ("Engrossed in House", 4),
@@ -142,10 +141,11 @@ VERSION_CODES: dict[str, tuple[str, int]] = {
     # Tier 4 (post-passage inter-chamber return); #238 suggested 3 -- flagged for review.
     # Resolves #223.
     "rhuc": ("Returned to the House by Unanimous Consent", 4),
-    # -- tier 5: enrolled / printed as passed --
+    # -- tier 5: enrolled / Senate prints of the text it passed or amended (pap, pp) --
     "enr": ("Enrolled Bill", 5),
     "renr": ("Re-enrolled Bill", 5),
     "pap": ("Printed as Passed", 5),
+    "pp": ("Public Print", 5),
 }
 
 
@@ -163,15 +163,20 @@ NAME_TO_CODE: dict[str, str] = {sanitize(name): code for code, (name, _tier) in 
 
 # BILLSTATUS's textVersions <type> spells a few codes differently from VERSION_CODES'
 # canonical display name, so the derived map above misses those spellings. This only
-# bites the *name fallback* in _version_code_from_item -- i.e. url-less versions (the
+# bites the *name fallback* in version_code -- i.e. url-less versions (such as the
 # govinfo XML-less gap, #226), where there is no URL to read the code from. Across a
 # 117-119 hr/s sweep "Reported to Senate" (canonical: "Reported in Senate") was the
 # only divergence observed -- but that scope can't exercise every code: any code whose
 # canonical name here diverges from its BILLSTATUS <type> spelling carries the same
-# latent risk (a url-less version of it would drop uncoded). Public/Private Law are a
+# latent risk (a url-less version of it would go uncoded). Public/Private Law are a
 # different collection and stay unmapped by design. rhuc is now in VERSION_CODES (#238)
 # but is url-bearing, so the name fallback never needs it.
 NAME_TO_CODE.update({"reported-to-senate": "rs"})
+
+
+def _base_code(code: str) -> str:
+    """The VERSION_CODES key for ``code``: its longest known prefix, else ``code`` itself."""
+    return next((code[:end] for end in range(len(code), 1, -1) if code[:end] in VERSION_CODES), code)
 
 
 def resolve_code(code: str) -> tuple[str, int]:
@@ -182,16 +187,62 @@ def resolve_code(code: str) -> tuple[str, int]:
     known prefix (eas2 -> eas -> tier 4) rather than tier 0, which would wrongly
     sort a late amendment before the introduced version.
     """
-    if code in VERSION_CODES:
-        return VERSION_CODES[code]
-    for end in range(len(code) - 1, 1, -1):
-        prefix = code[:end]
-        if prefix in VERSION_CODES:
-            return VERSION_CODES[prefix]
-    return (code, 0)
+    return VERSION_CODES.get(_base_code(code), (code, 0))
 
 
-def order_versions(codes_dates: Iterable[tuple[str, str]]) -> list[tuple[str, str, int]]:
+_AMENDMENT_CODES = frozenset({"eah", "eas", "reah", "res"})
+# What the originating chamber can do only after the other chamber has acted: amend its
+# amendment, or receive, refer or hold the bill it sends back.
+_RETURN_CODES = _AMENDMENT_CODES | {"rdh", "rds", "rfh", "rfs", "hdh", "hds", "rhuc"}
+
+
+def _path_rank(code: str | None, bill_type: str) -> tuple[float, float, str]:
+    """Where a version falls on the bill's path through Congress: (leg, tier, code).
+
+    The originating chamber acts (leg 0), then the other chamber (1), then the
+    originating chamber answers (2). Each further round of amendments, numbered in
+    the code (eas2, eah2), adds two legs. The enrolled bill follows every leg, and a
+    version with no bill-text code (``None``: a Public or Private Law) follows that.
+    """
+    if code is None:
+        return (math.inf, math.inf, "")
+    base = _base_code(code)
+    name, tier = resolve_code(code)
+    if base in ("enr", "renr"):
+        return (math.inf, tier, code)
+    origin, other = ("House", "Senate") if bill_type.startswith("h") else ("Senate", "House")
+    # pap and pp are Senate prints, though their names say no chamber. The other names
+    # without one (sc, pav, an unknown code) count as the origin's.
+    if other in name or (base in ("pap", "pp") and other == "Senate"):
+        leg = 1
+    else:
+        leg = 2 if base in _RETURN_CODES else 0
+    amendment_round = code[len(base) :]
+    if base in _AMENDMENT_CODES and amendment_round.isdigit():
+        leg += 2 * (int(amendment_round) - 1)
+    return (leg, tier, code)
+
+
+def sort_by_path[T](
+    versions: Iterable[T], bill_type: str, code_and_date: Callable[[T], tuple[str | None, str | None]]
+) -> list[T]:
+    """Sort a bill's versions by day, then by legislative path (:func:`_path_rank`).
+
+    The one ordering rule for every fetch path. ``code_and_date`` reads a version's
+    code and date.
+
+      - Dates truncate to YYYY-MM-DD (``[:10]``): a time of day is no ordering signal,
+        and a full datetime must tie with a bare date on the same day.
+      - An undated version sorts to the bill's latest date (null->max), placing the
+        undated enrolled text last, not first.
+    """
+    keyed = [(version, *code_and_date(version)) for version in versions]
+    max_day = max(((date or "")[:10] for _v, _c, date in keyed), default="")
+    keyed.sort(key=lambda k: ((k[2] or max_day)[:10], _path_rank(k[1], bill_type)))
+    return [version for version, _c, _d in keyed]
+
+
+def order_versions(codes_dates: Iterable[tuple[str, str]], bill_type: str) -> list[tuple[str, str, int]]:
     """Order (version-code, BILLSTATUS-date) pairs into corpus sequence.
 
     BILLSTATUS date is the single ordering authority (issue #10). It is complete
@@ -204,14 +255,9 @@ def order_versions(codes_dates: Iterable[tuple[str, str]]) -> list[tuple[str, st
     identifier both sources share verbatim (BILLSTATUS's display ``<type>``
     diverges: "Reported to Senate" vs our "Reported in Senate").
 
-    Rules:
-      - Dates truncate to YYYY-MM-DD (``[:10]``) so a BILLSTATUS full datetime and
-        a bare date on the same day compare equal and fall through to the
-        tie-break rather than sorting by string length.
-      - An undated version (empty date) sorts to the bill's latest date
-        (null->max), placing the undated enrolled text last, not first.
-      - Ties break by tier (how final the text is), then code (deterministic for
-        repeated types like eas/eas2, kept in date then code order).
+    BILLSTATUS dates resolve only to the day, so versions sharing one follow the
+    bill's path through Congress, which depends on the originating chamber: hence
+    ``bill_type`` (:func:`sort_by_path`).
 
     Does not deduplicate: one entry out per entry in, so callers pass one pair
     per distinct version (convert_archives keys by code, so codes are unique).
@@ -219,8 +265,7 @@ def order_versions(codes_dates: Iterable[tuple[str, str]]) -> list[tuple[str, st
     Returns ``[(code, date, tier)]`` in corpus order.
     """
     resolved = [(code, (date or "")[:10], resolve_code(code)[1]) for code, date in codes_dates]
-    max_date = max((d for _c, d, _t in resolved if d), default="")
-    return sorted(resolved, key=lambda r: (r[1] or max_date, r[2], r[0]))
+    return sort_by_path(resolved, bill_type, lambda r: (r[0], r[1]))
 
 
 # ---- URL builders -----------------------------------------------------------
@@ -366,8 +411,13 @@ def fetch_bill_htm(client: httpx.Client, pkg: str) -> str:
 # -> "BILLS-119s337rs". Matches only the BILLS collection: a Public-Law item
 # carries a PLAW-* url, so it does not match and is treated as url-less.
 _URL_PKG_RE = re.compile(r"/(BILLS-\d+[a-z]+\d+[a-z0-9]+)\.(?:xml|htm|pdf)\b", re.IGNORECASE)
-# Split the package id back into its trailing version code: BILLS-119s337rs -> rs.
-_PKG_CODE_RE = re.compile(r"^BILLS-\d+[a-z]+\d+([a-z0-9]+)$", re.IGNORECASE)
+# Split the package id back into its bill type and version code: BILLS-119s337rs -> s, rs.
+_PKG_RE = re.compile(r"^BILLS-\d+([a-z]+)\d+([a-z0-9]+)$", re.IGNORECASE)
+
+
+def _pkg_from_urls(urls: Iterable[str | None]) -> str | None:
+    """The BILLS package id in the first format URL that carries one, else None."""
+    return next((m.group(1) for url in urls if (m := _URL_PKG_RE.search(url or ""))), None)
 
 
 def _version_pkg_from_item(item: ET.Element) -> str | None:
@@ -380,17 +430,19 @@ def _version_pkg_from_item(item: ET.Element) -> str | None:
     :func:`_version_code_from_item`: reusing that function's name fallback for
     enumeration would invent a code for these phantoms and seat them in the list.
     """
-    for url in item.iter("url"):
-        m = _URL_PKG_RE.search(url.text or "")
-        if m:
-            return m.group(1)
-    return None
+    return _pkg_from_urls(url.text for url in item.iter("url"))
 
 
 def _code_from_pkg(pkg: str) -> str | None:
     """'BILLS-119s337rs' -> 'rs' (the trailing version code), else None."""
-    m = _PKG_CODE_RE.match(pkg)
-    return m.group(1).lower() if m else None
+    m = _PKG_RE.match(pkg)
+    return m.group(2).lower() if m else None
+
+
+def version_code(urls: Iterable[str | None], type_name: str | None) -> str | None:
+    """A version's code from its format URLs, else from its display name, else None."""
+    pkg = _pkg_from_urls(urls)
+    return _code_from_pkg(pkg) if pkg else NAME_TO_CODE.get(sanitize(type_name or ""))
 
 
 def _version_code_from_item(item: ET.Element) -> str | None:
@@ -402,7 +454,7 @@ def _version_code_from_item(item: ET.Element) -> str | None:
 
     Fallback: some items carry a <type> and <date> but no BILLS format URL (govinfo
     has not published one yet). Map the display name to a code so these still land
-    in the index -- notably engrossed-in-house, whose ordering depends entirely on
+    in the index -- notably engrossed-in-house, whose date reaches it only through
     this fallback. Only the handful of names BILLSTATUS spells differently from
     VERSION_CODES stay unresolved here, which is no worse than a name-based join.
 
@@ -410,11 +462,7 @@ def _version_code_from_item(item: ET.Element) -> str | None:
     the bulk ZIP already says which versions exist so the name fallback is safe.
     The enumeration path must NOT use it (see :func:`_version_pkg_from_item`).
     """
-    pkg = _version_pkg_from_item(item)
-    if pkg:
-        return _code_from_pkg(pkg)
-    typ = item.findtext("type")
-    return NAME_TO_CODE.get(sanitize(typ)) if typ else None
+    return version_code((url.text for url in item.iter("url")), item.findtext("type"))
 
 
 def build_billstatus_indexes(billstatus_dir: Path) -> tuple[dict[str, dict[str, str]], dict[str, list[dict]]]:
@@ -715,9 +763,14 @@ def versions_from_billstatus(bill: ET.Element) -> list[dict]:
         if code is None:
             continue
         by_code[code] = (item.findtext("date") or "", pkg)
+    if not by_code:
+        return []
 
+    # From the package id, not the bill's <type>: older-schema files have <billType>.
+    _date, first_pkg = next(iter(by_code.values()))
+    bill_type = _PKG_RE.match(first_pkg).group(1).lower()
     versions: list[dict] = []
-    for code, _date_trunc, _tier in order_versions((c, d) for c, (d, _p) in by_code.items()):
+    for code, _date_trunc, _tier in order_versions(((c, d) for c, (d, _p) in by_code.items()), bill_type):
         orig_date, pkg = by_code[code]
         name, _tier = resolve_code(code)
         versions.append(
