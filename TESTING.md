@@ -203,39 +203,21 @@ We keep these in the open rather than papering over them:
 
 The rest of this is for people running the test suite.
 
-Tests split into two groups by a `slow` marker. The fast group runs on small
-built-in examples and needs no downloads. The slow group runs against real bill
-files, and nearly all of it also needs no downloads: the fixtures are committed,
-and CI runs every slow module except the live-network parity gate. A download
-buys you extra cases in the two suites that sweep your local `bills/`, plus the
-handful of checks listed under [What still wants a download](#what-still-wants-a-download).
+The fast suite and the offline slow tests use committed inputs. For additional
+cases see [What still wants a download](#what-still-wants-a-download).
 
 ```bash
-uv run pytest -m "not slow and not browser"   # Fast group: built-in examples, no downloads
-uv run pytest                                  # Everything, including checks against real bills
-uv run pytest --run-network -m slow            # ...plus the live-network parity gate (maintainer, needs a fetched corpus)
+uv run pytest -m "not slow and not browser"
+uv run pytest -m "slow and not network"
+uv run playwright install chromium
+uv run pytest -m browser --run-browser --run-network
+uv run pytest -m "slow and network" --run-network
 ```
 
-Three markers say what a test needs beyond a clean clone: `slow` (real bill files,
-committed), `browser` (`playwright install chromium`), and `network` (a live external
-fetch). `network` is the only one skipped by default -- pass `--run-network` to opt in,
-or `-m "not network"` to deselect it outright. It replaced the `REQUIRE_CORPUS=1`
-environment variable in #278, whose name described neither of the two unrelated things
-it had come to gate.
-
-The offline page's browser tests in `test_offline_html.py` carry both `browser` and
-`network`: they build the page, which downloads the pinned Pyodide tarball. CI's browser step
-passes `--run-network` (with the tarball cached) and so runs them on every pull request;
-`.github/workflows/publish-offline.yml` runs them against the exact file it then publishes
-(`--offline-page`). A local run without `--run-network` skips them, which `ALLOWED_DEFAULT_SKIPS`
-declares, and the rest of that module runs in the fast group.
-
-`browser` skips when Chromium can't launch, which is right for the default tier (a
-contributor's machine may lack Playwright) but a silent no-op under CI's dedicated
-`-m browser` step, which exists to run these tests with Chromium guaranteed. CI passes
-`--run-browser` there, turning a launch failure into a test failure instead of a skip,
-so a drifted or uninstallable browser reddens CI rather than passing green while
-asserting nothing (#599).
+The browser command matches CI. It fails if Chromium cannot launch and
+downloads the pinned Pyodide runtime for offline page tests. The last
+command checks live govinfo filenames. Without `--run-network`, pytest
+skips tests that need a network connection.
 
 ### Reading test counts
 

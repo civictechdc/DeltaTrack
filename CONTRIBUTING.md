@@ -143,54 +143,10 @@ uv run ruff format .         # Format
 
 ### Adding a CLI command
 
-A command is an **executable `.py` file in the project root or in `tools/`**. That is the whole
-definition, and it is what the documentation gate keys on, so a new command is
-discovered automatically and is required to be documented. To add one:
-
-1. Create `<name>.py` in the project root with a shebang. `#!/usr/bin/env python3` is
-   the common form; the two bulk fetchers use `#!/usr/bin/env -S uv run --quiet python`,
-   which resolves the environment itself rather than relying on `source ./init`.
-   **Put the implementation in `src/deltatrack/` and keep the root file a wrapper** if
-   the command is part of the engine (`diff_bill.py`, `diff_pdf.py` are the pattern).
-   A module inside a package cannot be executed directly — doing so puts the package's
-   own directory on `sys.path`, so `deltatrack` is not importable from within it — which
-   is why the command and its implementation are two files rather than one (ADR 0017).
-   Re-export `build_parser` from the wrapper, or step 3's gate finds nothing to walk.
-2. `chmod +x <name>.py`, and commit the bit (`git update-index --chmod=+x <name>.py`
-   if it did not survive). Without it the file reads as a module and is not a command.
-3. Expose the argument parser as `build_parser()` returning an `argparse.ArgumentParser`.
-   The gate calls it to enumerate subcommands, so each subcommand is documented
-   individually rather than the script as a whole.
-4. Add a row to the README's **Command reference** table for the script (or one per
-   subcommand), spelled exactly as a user types it: `./<name>.py <subcommand>`.
-5. Add `<name>` to the completeness floor in `tests/test_docs_consistency.py`
-   (`test_the_command_gate_actually_found_commands`). The floor names every command
-   rather than counting them, so an unnamed command that later loses its executable
-   bit drops out of discovery with the suite still green. The step-2 check catches
-   that only for a script carrying a `__main__` block; for one that parses at module
-   level, this floor is the only thing standing between it and a silent exit.
-
-`tests/test_docs_consistency.py` names what is missing where it can: skip step 4 and it
-fails with the exact row to add, skip step 2 and it fails with `Root scripts look
-runnable but are not executable`. Steps 1, 3 and 5 it cannot check for you:
-
-- A shebang is never required on its own. Paired with a `__main__` block on a file
-  that lacks the executable bit, it is what raises that step-2 failure.
-- A command with no `build_parser` is documented under its bare script name rather
-  than rejected (`tools/fetch_bill_archives.py`, [#10](https://github.com/civictechdc/DeltaTrack/issues/10)).
-- Nothing ties the floor's list back to what discovery found, which is why step 5 is
-  a step and not an assertion.
-
-`.py` files that are *not* commands (`tools/fetch_govinfo.py`, `src/deltatrack/bill_tree.py`) simply
-carry no executable bit. Discovery covers two roots, the project root and `tools/`, and
-spells each command with the path a user types.
-
-Root scripts once shipped a bare-name symlink beside them (`fetch_bills` pointing at
-`tools/fetch_bills.py`) so the `.py` could be dropped from the invocation. Those are gone
-([#319](https://github.com/civictechdc/DeltaTrack/issues/319)): the symlink was cosmetic,
-and making "is a root symlink" the definition of a command meant anything else linked
-into the root, such as a corpus directory linked in from another checkout, was reported
-as an undocumented command.
+Place executable Python commands in the project root or `tools/`. Give each
+a unique module name across both directories and commit the executable bit.
+Keep engine logic in `src/deltatrack/`. Check the command's behavior
+and document its invocation in the README command reference.
 
 ### Testing
 
@@ -199,8 +155,6 @@ Tests are split into groups by speed and dependencies:
 - **Fast tests** (`uv run pytest -m "not slow and not browser"`) -- unit tests on inline XML and mocked data; no bill files needed.
 - **Browser tests** (`uv run pytest -m browser`) -- Playwright/Chromium front-end tests. One-time setup: `uv run playwright install chromium`. The default tier skips when Chromium can't launch; CI's dedicated step passes `--run-browser` so a launch failure there fails the run instead of skipping into a green no-op (#599).
 - **Slow tests** (`uv run pytest -m slow`) -- integration and external-validation tests against real bill files. Nearly all of them run in CI against fixtures committed to the repo, so they need no downloads and their counts are reproducible; the corpus correctness gates additionally fail closed if a manifested bill is uncommitted. The exception is the live-network govinfo parity gate, marked `network` and skipped unless you pass `--run-network`. `CORPUS_SWEEP=1` opts into sweeping both trees — the committed fixtures plus every locally-fetched bill under `bills/` — for non-CI exploration. [TESTING.md](TESTING.md) has the details and says which suites still want a download.
-
-Adding or renaming a CLI subcommand? Add its row to the README "Command reference" table in the same change -- `tests/test_docs_consistency.py` introspects each root command script's parser and fails if a command has no row. Adding a whole new command? See ["Adding a CLI command"](#adding-a-cli-command) above for the convention the gate enforces.
 
 When adding code, write tests for it. Test files live in `tests/`; mark tests that need real XML files with `@pytest.mark.slow`, front-end tests with `@pytest.mark.browser`, and anything fetching from a live external service with `@pytest.mark.network`. Shared helpers are in `tests/conftest.py`. [TESTING.md](TESTING.md) is the home for the full command catalog and what each validation layer proves.
 

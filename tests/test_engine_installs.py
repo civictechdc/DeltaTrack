@@ -304,10 +304,6 @@ def test_the_wrapper_commands_run_against_the_installed_engine(installed_engine,
 def test_the_pdf_wrapper_also_resolves_the_installed_engine(installed_engine, tmp_path):
     """The other wrapper, which the test above does not reach.
 
-    `diff_pdf.py` has its own import line, and the only thing exercising it was
-    `tests/test_docs_consistency.py` importing it through the DEV editable install -- which
-    says nothing about whether it resolves against the wheel. A typo there would ship.
-
     `--help` rather than a real PDF diff: the import and argument-parser wiring are what is
     unique to the wrapper, and the engine's PDF path is already covered by the headline
     test's dependency chain. Keeps the gate off the PDF fixtures.
