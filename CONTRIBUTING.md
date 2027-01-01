@@ -45,7 +45,7 @@ uv run python diff_bill.py compare \
 Open `comparison.html` in a browser to explore the changes. Leave the generated
 report out of your commit.
 
-### The test suite needs no downloads
+### Testing with committed bills
 
 `uv run pytest` runs on a fresh clone without fetching a single bill (the browser tests
 want a one-time `uv run playwright install chromium`; nothing else does). The bills the

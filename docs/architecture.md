@@ -186,6 +186,6 @@ knowing on day one:
   checked against each other ([TESTING.md](../TESTING.md#comparing-the-two-pipelines-by-eye)).
 - `scripts/render_examples.py` — regenerate the committed example reports under `examples/`.
 - `tools/fetch_bills.py` — pull bills beyond the committed test corpus. Not needed to run
-  the suite; see [CONTRIBUTING](../CONTRIBUTING.md#the-test-suite-needs-no-downloads).
+  the suite; see [CONTRIBUTING](../CONTRIBUTING.md#testing-with-committed-bills).
 - The committed corpus itself is named in `tests/corpus_manifest.toml`
   ([ADR 0015](decisions/0015-corpus-test-fixtures.md)).
