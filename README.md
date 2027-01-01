@@ -276,4 +276,6 @@ The validation tests compare extracted line items across Legislative Branch bill
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up a dev environment, find and claim work on the project board, run the CI gates locally, and open a pull request. New contributors and reviewers both have a path there.
+[Find a task](CONTRIBUTING.md#finding-work-to-do) or [try your first comparison](CONTRIBUTING.md#getting-started)
+with two bill versions included in the checkout. The [contributor guide](CONTRIBUTING.md)
+covers testing, review and submitting a pull request from a fork.

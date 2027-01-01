@@ -2,10 +2,10 @@
 
 Thanks for your interest in contributing! This project compares versions of U.S. appropriations bills to make the legislative process more transparent. Contributions of all kinds are welcome: bug fixes, new features, documentation improvements, and bug reports.
 
-New to the codebase or to congressional bills? Two things are worth reading first:
-
-- **[docs/bill-structure.md](docs/bill-structure.md)** -- the data model the whole project rests on: what a division, account, or section is, and how the XML and PDF paths reconstruct the bill's hierarchy. Read this before touching parsing or diff code.
-- **[docs/decisions/](docs/decisions/)** -- short records of the non-obvious choices and why they were made.
+For your first change, [find a task](#finding-work-to-do), [set up a checkout](#getting-started)
+and [open a pull request](#submitting-a-pull-request). If you're changing parsing or
+matching, start with the [bill structure guide](docs/bill-structure.md) and the
+relevant [architecture decisions](docs/decisions/).
 
 ## Community
 
@@ -18,42 +18,34 @@ You don't need either to send a pull request, but both make the on-ramp much sho
 
 ## Getting started
 
-### Prerequisites
-
-- **Python 3.12** -- pinned in `.python-version`, and uv installs it for you, so you do not need a matching system Python. Whatever `python3 --version` says is not what the project runs.
-- **uv** (Python package manager) -- install with `curl -LsSf https://astral.sh/uv/install.sh | sh`
-- **Git** -- for version control
-
-### Setup
+Install Git and [uv](https://docs.astral.sh/uv/). Fork DeltaTrack on GitHub,
+then replace YOUR_USERNAME with your GitHub username.
 
 ```bash
-# Fork the repo on GitHub, then clone your fork
 git clone https://github.com/YOUR_USERNAME/DeltaTrack.git
 cd DeltaTrack
-
-# Install dependencies (including dev tools)
+git remote add upstream https://github.com/civictechdc/DeltaTrack.git
+git fetch upstream develop
+git switch --no-track -c my-change upstream/develop
 uv sync
-
-# Run the fast test suite to verify everything works
-uv run pytest -m "not slow and not browser"
+uv run pytest tests/test_bill_tree.py::TestTitleLabel
 ```
 
-`.python-version` is what makes everyone, and CI, run the same interpreter. Without it uv
-picks the first version satisfying `requires-python = ">=3.12"`, which on a machine with a
-newer system Python is that newer one, while CI stays on 3.12. Nothing fails at install
-time when that happens, so the divergence only shows up later as a test result you cannot
-reproduce anywhere else.
-
-**If you already had an environment before this was pinned**, uv reuses an existing
-`.venv`'s interpreter rather than reselecting, so the pin does not apply to it. Recreate it
-once:
+uv installs the pinned Python version and dependencies. The small test above
+checks how bill title labels are built. You can also compare two versions of
+a bill included in this checkout without an API key or additional bill downloads.
 
 ```bash
-rm -rf .venv && uv sync
-uv run python -V   # expect 3.12.x
+uv run python diff_bill.py compare \
+  tests/corpus/118-hr-4366/1_reported-in-house.xml \
+  tests/corpus/118-hr-4366/2_engrossed-in-house.xml \
+  --format html -o comparison.html
 ```
 
-### The test suite needs no downloads
+Open `comparison.html` in a browser to explore the changes. Leave the generated
+report out of your commit.
+
+### Testing with committed bills
 
 `uv run pytest` runs on a fresh clone without fetching a single bill (the browser tests
 want a one-time `uv run playwright install chromium`; nothing else does). The bills the
@@ -82,54 +74,29 @@ uv run python tools/fetch_bills.py download 118 hr 4366 --format both
 
 ## Finding work to do
 
-Work is tracked in [GitHub Issues](https://github.com/civictechdc/DeltaTrack/issues) and on the [project board](https://github.com/orgs/civictechdc/projects/24). An issue moves across the board left to right:
+Look for an unclaimed **Ready** task on the [project board](https://github.com/orgs/civictechdc/projects/24).
+If the board is unavailable or Ready is empty, browse [open issues](https://github.com/civictechdc/DeltaTrack/issues)
+and ask in an issue comment or at a [meetup](#community) which task is ready to start.
+For an epic, choose a specific sub-issue.
 
-| Column | Meaning |
-|--------|---------|
-| **Backlog** | Captured, but not yet groomed or ready to start. |
-| **Ready** | Groomed and safe to pick up -- **start here**. |
-| **In progress** | Someone is actively working it. |
-| **In review** | A pull request is open and awaiting review. |
-| **Done** | Merged and complete. (Pull requests land on `develop`; `main` is the protected release branch.) |
-
-To pick up work:
-
-1. Choose an issue from **Ready**, or one labeled [`good first issue`](https://github.com/civictechdc/DeltaTrack/labels/good%20first%20issue) if you're new.
-2. **Claim it** so two people don't start the same thing: comment on the issue to call it. If you have write access, also assign yourself and move the card to **In progress**; otherwise a maintainer will. We're a small team and work mostly async between syncs, so visible ownership matters.
-
-The board handles the later transitions for you: opening a pull request with `Closes #<n>` moves the issue to **In review**, and merging it moves the issue to **Done** and closes it. The only card you move by hand is **In progress**, when you start work.
-
-Not sure whether an issue is a good fit? Ask in a comment or at the regular sync (see [Community](#community)).
+Check the assignees, comments and linked pull requests for work in progress.
+Comment to claim the task. If you have write access, assign yourself and move
+it to **In progress**. Otherwise a maintainer handles those updates.
 
 ## Making changes
 
 ### Branch workflow
 
-`develop` is the integration branch; `main` is the protected release branch. Day-to-day
-work targets `develop`, not `main`. Promoting `develop` to `main` is a separate,
-maintainer-initiated step: see [docs/release.md](docs/release.md).
-
-1. Create a branch from `develop` for your work
-2. Make your changes in small, focused commits
-3. Push your branch and open a pull request against `develop`
-
-**Branch from `develop`, not from another feature branch.** Even when one piece
-of work logically follows another, prefer not to stack pull requests: until the
-parent merges, the child's diff shows both branches' commits, which makes review
-noisy. If you do stack one, the retargeting mechanics now work in the common
-case: this repo has "Automatically delete head branches" turned on
-([#88](https://github.com/civictechdc/DeltaTrack/issues/88), the issue that tracked
-enabling it), and it is the parent branch's *deletion* on merge that makes GitHub
-retarget the child pull request at `develop`. That is also the edge to watch: if
-the parent branch was kept alive or restored after merge, no retarget happens,
-and the child then merges into a stale branch — it shows **MERGED** in the UI
-while its content never reaches `develop`, and the badge cannot tell you the
-difference. When in doubt, confirm the content actually landed:
+Work on a branch from the project's current `develop`, as in [setup](#getting-started).
+Keep commits focused. After checking your work, push the branch to your fork.
 
 ```bash
-git fetch origin develop
-git cat-file -e origin/develop:path/to/changed/file && echo "reached develop"
+git push -u origin HEAD
 ```
+
+[Open a pull request](#submitting-a-pull-request) targeting
+`civictechdc/DeltaTrack` on `develop`. Maintainers decide when to
+[promote changes to main](docs/release.md).
 
 ### Code style
 
@@ -423,16 +390,6 @@ sources of truth.
 Sizing is available via the org-level **Effort** field (High / Medium / Low) if a
 piece of work needs it, but it isn't a focus right now — don't block grooming on
 it.
-
-### Sprints
-
-The biweekly sync doubles as sprint planning. The **`Sprint` iteration field**
-(two-week, Wednesday-aligned blocks) is the sprint container, and the current
-iteration's title holds that cycle's **theme** ("this sprint: get the demo out").
-Committing an issue to the sprint = set its `Sprint` to the current iteration and
-move it to **Ready**. We don't freeze the sprint or size by points — critical
-items are chosen by judgment, and other **Ready** work is fair game. Track the
-active sprint on the **Current sprint** board view (`iteration:@current`).
 
 ## Epics
 
