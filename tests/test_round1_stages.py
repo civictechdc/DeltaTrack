@@ -1990,8 +1990,7 @@ def test_assignment_leftovers_reach_the_cross_division_fallback():
     ``oA2`` (old ordinal 1) is left over by within-division ASSIGNMENT in division A; ``nB2``
     (new ordinal 2) is left over in division B. They pair only because the fallback's population
     includes observations that assignment declined, which is the dependency the whole separation
-    has to preserve. AGENTS.md records that an implementation feeding forward only the
-    structurally unmatched half is byte-identical on all 27 committed pairs and wrong.
+    has to preserve.
 
     The three invocations are read off the populations production's retrieval stages emitted,
     in the order they emitted them; the expected values are literals, not derived from

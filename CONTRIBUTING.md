@@ -53,7 +53,7 @@ rm -rf .venv && uv sync
 uv run python -V   # expect 3.12.x
 ```
 
-### The test suite needs no downloads
+### Testing with committed bills
 
 `uv run pytest` runs on a fresh clone without fetching a single bill (the browser tests
 want a one-time `uv run playwright install chromium`; nothing else does). The bills the
@@ -133,7 +133,7 @@ git cat-file -e origin/develop:path/to/changed/file && echo "reached develop"
 
 ### Code style
 
-This project uses [ruff](https://docs.astral.sh/ruff/) for linting and formatting. There are no commit hooks -- run it yourself before pushing, and CI runs it against the whole tree:
+CI runs [Ruff](https://docs.astral.sh/ruff/) across the repository. To check or format your changes locally, use these commands.
 
 ```bash
 uv run ruff check .          # Lint
@@ -208,64 +208,30 @@ Adding a committed corpus fixture? Follow the fixture-selection guidance in [ADR
 
 ### What CI checks
 
-Every pull request runs the gates defined in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), which is the source of truth. Run the equivalent locally before pushing:
+[CI](.github/workflows/ci.yml) runs lint, formatting, fast tests, browser tests
+and the offline slow suite, including external validation and packaging.
+Choose local checks that exercise your change. For example, run the affected
+CLI for an argument change or compare real bill versions for a parser change.
+You can run any of the CI checks locally.
 
 ```bash
-uv run ruff check .                          # 1. Lint
-uv run ruff format --check .                 # 2. Formatting (run `ruff format .` to fix)
-uv run pytest -m "not slow and not browser"  # 3. Fast tests
-uv run pytest -m browser --run-browser         # 4. Browser tests (needs `playwright install chromium`; `--run-browser` mirrors CI's fail-closed step)
-uv run pytest -m slow \
-  --deselect tests/test_govinfo_corpus_parity.py   # 5. Every slow gate CI runs
+uv run ruff check .
+uv run ruff format --check .
+uv run pytest -m "not slow and not browser"
+uv run pytest -m browser --run-browser --run-network
+uv run pytest -m slow --deselect tests/test_govinfo_corpus_parity.py
 ```
 
-CI splits gate 5 across several jobs so a red build names the area it came from; run whole it covers all of them, against vendored and committed fixtures, with no downloads or API key. The deselection is CI's one deliberate omission: a live-network gate that cannot run offline.
-
-CI runs these on the interpreter `.python-version` pins, and only that one. A separate weekly workflow, [`newest-python.yml`](.github/workflows/newest-python.yml), runs the non-browser suite on the newest stable Python and files an issue if it fails; it never gates a pull request, and exists to show whether the next bump of the pin will need work.
-
-Selecting by marker means a module joining a CI step is covered here automatically. History: #220, #320, #288 — this block enumerated each step's modules and went stale in three consecutive pull requests, because nothing ties prose to the workflow.
-
-This project installs no commit hooks, so nothing lints on your behalf -- run the commands above before pushing. CI runs the configured Ruff commands against the whole tree.
-
-If you installed the pre-commit hooks before they were removed, uninstall them from your checkout with `uvx pre-commit uninstall`. The installed hook outlives its deleted config and fails every commit, and `uvx` fetches pre-commit on its own, so this works after `uv sync` has dropped it from the project.
-
-If a slow run ends in `undeclared skip ceiling exceeded`, that is not a flake: a watched gate skipped instead of asserting, and the skip is not declared. [TESTING.md](TESTING.md#when-a-skip-has-to-be-declared) says which allowlist it belongs in.
+The browser command needs Chromium and downloads the offline page's runtime
+on first use. Live govinfo parity runs separately on a schedule.
 
 ## Submitting a pull request
 
-1. Run the CI gates locally (above) and make sure they pass.
-2. Open a pull request against `develop`.
-3. In the description, link the issue it addresses ("Closes #123") and say what changed and why.
-4. For a behavior change, note how you verified it -- not just "tests pass," but what you ran or eyeballed (see [Reviewing a pull request](#reviewing-a-pull-request)).
-5. For a bug fix, show the test failing without the fix. A test that passes with or without your change doesn't prove the bug is gone.
-6. If you used an AI coding assistant, say so (see below).
+Open a focused pull request against `develop`. Explain what changed, why,
+what you checked and any limitations. Link the issue with `Closes #123` when
+the change completes it or `Refs #123` for partial progress.
 
-A maintainer reviews and merges. CI must be green.
-
-### Writing the description
-
-Fill in [the pull request template](.github/pull_request_template.md) rather than
-replacing it. A few habits keep the description useful after the merge, when it's
-the record of why the change was made:
-
-- **One closing keyword per issue, spelled exactly.** `Closes #123, closes #124`.
-  The keyword doesn't distribute across a list, and `Closes # 123` or
-  `Closes issue 123` doesn't link at all. The October 2026 backlog audit found
-  several fixed issues still open because their PR's keyword didn't parse.
-- **`Refs #123` when the PR only does part of the work.** Use a closing keyword only
-  if merging this PR finishes the issue's "Done when" list. Otherwise say which
-  items it covers and which remain.
-- **What changed and why, in plain words first.** The same first-sentence rule as
-  for issues: a reviewer should know what behaviour changes before reading file
-  names. Make cross-references self-describing, as in
-  [Writing an issue others can read](#writing-an-issue-others-can-read).
-- **How to test: what you actually ran.** The commands, the bill and versions you
-  compared, what you looked at in the report. For a bug fix, say that the new test
-  fails without the fix. Don't quote a number you didn't run.
-- **Say what you didn't do.** Known gaps, follow-ups, and anything deliberately out
-  of scope, with the issue that owns it.
-- **AI assistance:** name the tool if you used one (see
-  [AI-assisted contributions](#ai-assisted-contributions)).
+A maintainer reviews and merges the change after required checks pass.
 
 ### How a merge lands: the merge queue
 
@@ -300,22 +266,8 @@ What it changes for you:
 
 ### AI-assisted contributions
 
-They're welcome, and we ask you to disclose them: one line in the pull request
-description naming the tool is enough. Disclosure tells a reviewer where to look
-harder; it isn't held against the change. The bar is the same either way, and
-it's the bar this project already had:
-
-- **You're the author.** Be ready to explain why the change is written the way it
-  is and to answer review comments yourself. "That's what the model produced"
-  isn't an answer, and a change nobody can defend can't be merged.
-- **Run it before you send it.** Generated evidence isn't evidence. A test result
-  or benchmark quoted in a description that nobody actually ran costs a reviewer
-  more than claiming nothing at all, because it looks like proof.
-- **One concern per pull request.** A model will happily fix six things at once,
-  and a reviewer can't verify that.
-
-A change that clears these is welcome however it was written. One that doesn't
-gets closed, also however it was written.
+AI assistance is welcome. Name the tool in your pull request. You are
+responsible for the change and for explaining how you verified it.
 
 ## Reviewing a pull request
 
@@ -328,7 +280,8 @@ What to look at, roughly in priority order:
   - **Parser accuracy** (`src/deltatrack/bill_tree.py`, `src/deltatrack/parsers/`) -- does the bill's structure come through intact? A missing or mis-nested section corrupts everything downstream. See [docs/parser-validation.md](docs/parser-validation.md).
   - **Financial diff** (`src/deltatrack/diff_bill.py` and its financial filtering) -- dollar amounts and their changes must be exact.
   - **The canonical schema contract** (`src/deltatrack/formatters/canonical.py` builds it, `canonical_view.py` reads it, `schema_version.py` versions it) -- both pipelines and the renderer depend on it, so a breaking change there ripples everywhere.
-- **Tests for the change.** New behavior should come with a test that would fail without the fix. Judge that by the red-green delta on your own machine rather than by the totals the author reported, and compare like-for-like selections — [TESTING.md](TESTING.md#reading-test-counts) explains what a count does and does not tell you, including which differences are a fail-open signal rather than an environment difference.
+- **Tests for the change.** Check that the tests exercise the affected behavior and cover relevant failure cases.
+
 - **Docs and decisions.** A non-obvious choice belongs in a code comment or a [decision record](docs/decisions/); a user-facing change belongs in the README.
 
 Leave specific comments, then approve or request changes. A maintainer does the actual merge.
@@ -350,38 +303,8 @@ For bug reports, include:
 
 That's enough. The team fleshes out the rest when grooming the issue for pickup.
 
-### Filing from the command line
-
-`gh issue create --body-file` and `--body` **bypass the templates above entirely**,
-along with the `type:` they set. Templates apply only in the web UI or when you
-pass `--template <file>`. So an issue filed from the CLI silently matches none of
-the repo's structure and carries no issue type.
-
-If you file from the CLI (or have an AI assistant do it), read the template file
-in `.github/ISSUE_TEMPLATE/` and fill its sections yourself, then set the type
-explicitly with `--type Bug` / `--type Feature` / `--type Task`.
-
-For a defect you found from inside the codebase, or anything you've already
-analyzed, use the fill-in skeleton in
-**[docs/issue-analysis-template.md](docs/issue-analysis-template.md)**. It covers
-what's wrong / how it surfaced / why it matters / what to do, plus the evidence
-rules, and trims down for tasks and features.
-
-### Writing an issue others can read
-
-Whatever you file and however you file it, two habits do most of the work. Both
-are about the reader who wasn't there when you found the problem:
-
-- **Open with the observable problem, not the artifact that surfaced it.** State
-  what's wrong before naming a file, test, or function. Someone without the repo
-  open should finish your first sentence knowing what's broken and why it matters.
-- **Make cross-references self-describing.** `#141 (enrolled PDFs yield no anchors)`,
-  not a bare `#141`. If a sentence stops making sense when you delete the number,
-  the number was doing the explaining. Same for decision records and for jargon:
-  define project terms inline the first time you use them.
-
-[docs/issue-analysis-template.md](docs/issue-analysis-template.md) has the full
-shape and the reasoning behind it.
+When filing from the command line, use `gh issue create --type Bug`,
+`--type Feature` or `--type Task` to set the issue type.
 
 ## Grooming an issue for pickup
 
@@ -397,11 +320,7 @@ making an issue *ready to pick up* is the team's job, done during triage (the
 - **Priority** — set the org-level Priority field: Urgent / High / Medium / Low (see below).
 - **Effort** *(optional)* — set the org-level Effort field if useful; not a focus right now.
 
-This keeps the bar to *report* low while still giving a newcomer everything they
-need to *start*. When the body needs rewriting to get there, use the grooming
-skeleton and conventions in
-[docs/issue-analysis-template.md](docs/issue-analysis-template.md#grooming-rewriting-an-issue-for-pickup);
-closing or merging an issue is covered there too.
+The team fills in these details during triage.
 
 ### Priority
 

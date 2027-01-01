@@ -5,17 +5,7 @@ that capture a non-obvious choice, why it was made, and what follows from it. Th
 keep the reasoning from being lost and stop settled questions from being
 relitigated.
 
-**Where a rationale belongs.** A comment states the live rule; a defended design
-choice past about six lines belongs here, reached by a self-contained pointer that
-still carries its claim if the record is never opened (see "Comments and rationale"
-in [AGENTS.md](../../AGENTS.md)). Because nothing loads this directory
-automatically, AGENTS.md also carries an index of the *accepted* records under
-"Architecture decisions", so the decision set in force is visible in a session that
-never opens a file here; the Records table below carries every record, in force or
-not. Write the heading as `# N. <the decision, as a claim>`: the titles are what
-the indexes show, and a topic label ("Deterministic Diff Engine") tells a reader
-nothing that was decided. `tests/test_adr_index.py` regenerates both from these
-files and fails if either disagrees, so adding a record means updating both.
+See [Records](#records) for decisions and their status.
 
 ## How to propose a decision
 
@@ -56,10 +46,7 @@ files and fails if either disagrees, so adding a record means updating both.
 
 ## Status values
 
-Exactly one of these five words, on its own. `tests/test_adr_index.py` fails on
-anything else, including a missing or repeated `Status` line: the indexes below
-select records by status, so an unrecognised value would drop a record out of the
-accepted set, and a silently shorter index reads exactly like a correct one.
+Use one of the following values for the record’s status.
 
 | Status | Meaning |
 |--------|---------|
@@ -71,14 +58,11 @@ accepted set, and a silently shorter index reads exactly like a correct one.
 
 Status describes the record as a whole. `Superseded` and `Deprecated` are for a
 record that has stopped being current in its entirety; where only part of a decision
-changes, rewrite the record instead. A superseded record names its replacement in an
-ordinary sentence, such as "Replaced by [0022](0022-example.md)", which is all a
-reader needs to follow it forward.
+changes, rewrite the record instead. Link a superseded record to its replacement.
 
 ## Records
 
-Every record, current or not. `AGENTS.md` carries the `Accepted` ones only, since it
-presents itself as the architecture in force.
+The table includes decisions of all statuses.
 
 | # | Status | Decision |
 |---|--------|----------|

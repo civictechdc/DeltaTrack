@@ -185,8 +185,7 @@ def bill_dirs() -> list[Path]:
     sweep is not a strict superset of what the pre-#308 glob reached. See #308.
 
     No ``.is_dir()`` guard on the fixture tree: it is committed, so its absence is a broken
-    checkout and should raise here rather than quietly collect zero cases — the fail-open
-    shape AGENTS.md warns against for parametrization lists.
+    checkout and should raise here rather than quietly collect zero cases.
     """
     if _CORPUS_SWEEP:
         return [d for d in sweep_bill_dirs() if _selected(d.name)]

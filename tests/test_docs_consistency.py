@@ -194,15 +194,6 @@ def _wrapper_scripts() -> dict[str, str]:
     `__init__.py` still imports as a namespace package, so `build_parser` was simply
     absent and the directory was recorded as a bare command name.
 
-    That collided with something the project actively encourages. AGENTS.md notes a git
-    worktree is fail-open for the fetched-bill suites, and linking `bills_corpus` /
-    `bills_bulk_text` into the root is the direct way to make those gates run. Doing so
-    made this gate demand README rows for two data directories, so the more completely
-    you arranged for the corpus gates to run, the more certainly this one failed,
-    naming a file the branch never touched. The alias symlinks are gone as of that fix,
-    which removes the collision at its source rather than teaching discovery to
-    tolerate it.
-
     A shebang alone would not discriminate: `fetch_govinfo.py` carries one but is a
     module, not a command. The bit is tracked in git (mode 100755 vs 100644), so it
     travels with a clone and shows up in review.
@@ -370,9 +361,7 @@ def test_only_executable_root_scripts_are_discovered_as_commands(tmp_path, monke
 
     Pins both directions at once, because each is a way the gate goes wrong:
 
-    * A linked data directory is not a command. The real trigger is linking the shared
-      bill corpus into a git worktree so the corpus-gated suites run instead of
-      skipping, which AGENTS.md asks for. Under the old "any root symlink" rule,
+    * A linked data directory is not a command. Under the old "any root symlink" rule,
       discovery reported `bills_corpus` as an undocumented command and told the reader
       to add a README row for a data directory.
     * A root module is not a command either. `fetch_govinfo.py` carries a shebang but

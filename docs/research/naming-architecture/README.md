@@ -684,8 +684,6 @@ probes, deployment names, prose, and the 37 `src/` self-imports.
 `origin/develop` (PR #562 merged 2026-08-07). Nothing above 0020 exists on any remote
 branch and no open pull request touches `docs/decisions/`, so **0021 is the next free
 number** — re-verified at this revision. Re-check again at draft time.
-`tests/test_adr_index.py` regenerates both the `AGENTS.md` index and the README Records
-table and fails if either disagrees, so a new ADR requires updating both.
 
 ### What the ADR should freeze, after rev. 6's scoping correction
 

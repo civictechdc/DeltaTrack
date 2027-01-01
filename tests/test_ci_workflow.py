@@ -978,7 +978,7 @@ def _lockfile_assertion_failures(directory: Path) -> list[str]:
     Reads the parsed YAML rather than the file text, and reuses `_logical_commands`, so a
     commented-out invocation and a command mentioned in prose are both excluded on the
     same terms as the slow-module coverage guard above. Scope is `.github/workflows` only:
-    the `uv run` lines in AGENTS.md and CONTRIBUTING.md are documentation for a developer's
+    the `uv run` lines in CONTRIBUTING.md are documentation for a developer's
     own machine, where a rewritten lockfile shows up in `git status` rather than silently
     inside a runner.
     """

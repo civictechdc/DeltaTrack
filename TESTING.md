@@ -251,11 +251,8 @@ invocation. Optional capabilities are marker-gated — `browser` needs
 and `CORPUS_SWEEP=1` deliberately widens the sweeping modules beyond the committed
 set. Compare like for like: the same selection, the same markers.
 
-An absolute count still proves little on its own. The signal that carries is the
-**red-green delta on a single machine**: revert the change and confirm the tests it
-added go red. A change in the *skip* count is worth reading too — `-rs` prints the
-reasons, and a category that quietly started skipping is coverage disappearing with
-no failure to show for it.
+Check skip reasons with `-rs`. An unexpected skip can mean a test stopped
+checking the behavior you changed.
 
 ### The corpus gates run against committed fixtures
 

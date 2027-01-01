@@ -29,7 +29,7 @@ Both formats are held to it. ``./diff_pdf.py`` gained ``--format json`` in the s
 change, and the PDF half is the one with no prior behaviour to preserve, so pinning it
 now is what keeps it from acquiring a second vocabulary the way the XML half did.
 
-Real bill documents, so ``@pytest.mark.slow`` (see AGENTS.md). The fixture pair is
+Real bill documents, so ``@pytest.mark.slow`` (see TESTING.md). The fixture pair is
 committed and manifested in both formats, so these fail closed rather than skipping.
 """
 
