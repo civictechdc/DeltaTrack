@@ -53,7 +53,7 @@ rm -rf .venv && uv sync
 uv run python -V   # expect 3.12.x
 ```
 
-### Testing with committed bills
+### The test suite needs no downloads
 
 `uv run pytest` runs on a fresh clone without fetching a single bill (the browser tests
 want a one-time `uv run playwright install chromium`; nothing else does). The bills the
