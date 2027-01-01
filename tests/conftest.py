@@ -2,7 +2,6 @@
 
 import functools
 import os
-import re
 import subprocess
 import tomllib
 from collections.abc import Iterable, Sequence
@@ -299,44 +298,35 @@ def assert_manifest_committed(collected: Sequence, kind: str) -> None:
     assert len(collected) > 0, f"{kind}: gate parametrized over zero cases despite a complete manifest."
 
 
-# --- Content-skip ceiling (#220) -----------------------------------------------
-# The #217 manifest floor proves fixtures are committed and cases collected, but not
-# that any ASSERTION ran. The corpus gates skip per-case on content conditions ("no
-# bill body", "no dollar amounts", "no anchors / no offset table"), so a corpus-wide
-# parser regression that turned every case into a content-skip would keep CI green
-# while asserting nothing — the one structural fail-open the manifest floor leaves open.
-#
-# This closes that channel: every content-skip in the modules below must be named in
-# ALLOWED_CORPUS_SKIPS, AND skip for the reason recorded there. An unlisted skip fails
-# the session; so does an allowlisted nodeid that starts skipping for a different
-# reason (a bare count, or a nodeid-only match, would miss both — the second is
-# precisely a regression on a case already known to be fragile).
-#
-# Adding an entry is a deliberate act: it records a fixture the gates cannot assert
-# on, which is a coverage gap, not a neutral fact. Say why in the comment.
-#
-# Scope: the three gates that skip per-case on content.
-#
-# test_financial_callout_whole_item was watched here for a fixture-ABSENCE channel
-# (its XML cases carried skipif(not (_V1.exists() and _V2.exists()))). It was removed
-# with the financial callout it asserted on (#671), so there is no longer a module to
-# watch. The 119-hr-1 fixtures it named are still committed and manifested, and the
-# #217 fixture floor covers them; nothing is left uncovered by dropping the entry.
-#
-# Why not watch the other corpus modules: test_node_join_corpus,
-# test_xml_subsection_nodes, test_pdf_subsection_recall and
-# test_pdf_xml_withheld_recall hard-assert denominators instead of skipping, so
-# they have no content-skip channel. The last of those reads one fixture named in the
-# manifest and carries no skipif at all: a deleted fixture raises rather than skips,
-# so there is nothing here to allow. Left out deliberately; add one here if any of
-# them ever grows a content-skip.
-CORPUS_GATE_MODULES = (
-    "tests/test_corpus_properties.py",
-    "tests/test_corpus_tree_properties.py",
-    "tests/test_diff_validation.py",
+# The workflow test checks that these modules run under the slow marker.
+CI_SLOW_MODULES = (
+    "tests/test_research_financial_report.py",
+    "tests/test_pdf_corpus_smoke.py",
+    "tests/test_bill_tree.py",
+    "tests/test_structure_tree.py",
+    "tests/test_xml_provision_headings.py",
+    "tests/test_pdf_wrapped_accounts.py",
+    "tests/test_diff_bill.py",
+    "tests/test_pdf_compare.py",
+    "tests/test_financial_diff.py",
+    "tests/test_pipeline_parity.py",
+    "tests/test_pdf_xml_amount_recall.py",
+    "tests/test_pdf_xml_prose_recall.py",
+    "tests/test_front_matter_parity.py",
+    "tests/test_xml_compare.py",
+    "tests/test_toc_tree.py",
+    "tests/test_format_html.py",
+    "tests/test_canonical_tree.py",
+    "tests/test_reconcile.py",
+    "tests/test_pdf_watermark_recall.py",
+    "tests/test_formatters_text_serializer.py",
+    "tests/test_validate_extraction.py",
+    "tests/test_move_kind.py",
+    "tests/test_engine_installs.py",
 )
 
-ALLOWED_CORPUS_SKIPS = {
+# A changed reason can hide a regression even when the same case skips.
+ALLOWED_SKIPS = {
     # 119-hr-1 v1 is a reconciliation shell: it carries no <appropriations-*> elements
     # with text at all, so the element->node gate has nothing to assert against. A
     # genuine property of the fixture, not a parser gap.
@@ -434,65 +424,6 @@ ALLOWED_CORPUS_SKIPS = {
     "tests/test_corpus_properties.py::test_every_dollar_amount_appears_in_a_node[118-hr-9468/4_enrolled-bill.xml]": (
         "Shell bill: only 2 amounts, too few for meaningful coverage"
     ),
-}
-
-# --- The CI slow suite (#288) ---------------------------------------------------
-# These @slow modules run against committed fixtures and are named by a CI step.
-# Committing a fixture makes a gate RUNNABLE; only naming its module in the workflow
-# makes it RUN — the same distinction #220 called out for the corpus gates.
-# History: #288 — named by no CI step, their assertions passed on any fresh clone and
-# never once ran in CI.
-#
-# They are watched here for the same reason the corpus gates are: adding a module to CI
-# also adds its skip channel to CI, and a skip asserts nothing. Kept as a SEPARATE
-# allowlist from ALLOWED_CORPUS_SKIPS deliberately. Those entries are content
-# properties — permanent, correct facts about a fixture. Every entry below is instead a
-# fixture this repo does not commit, so each one is a coverage gap that should SHRINK as
-# #126 curates the corpus. Merging the two dicts would lose exactly that distinction and
-# make the temporary look permanent.
-#
-# NOTE on blast radius: this tuple is read by pytest_runtest_logreport, which runs in
-# EVERY session, not only the slow step that gates these modules. So listing a module
-# here also watches its NON-slow cases in the fast run. That is the intended reach (a
-# skip asserts nothing wherever it happens), but it means a module's whole skip surface
-# has to be declared, not just the part the slow step collects — see the
-# test_bill_tree.py entry below, which skips in the fast tier.
-CI_SLOW_MODULES = (
-    "tests/test_research_financial_report.py",
-    "tests/test_pdf_corpus_smoke.py",
-    "tests/test_bill_tree.py",
-    "tests/test_structure_tree.py",
-    "tests/test_xml_provision_headings.py",
-    "tests/test_pdf_wrapped_accounts.py",
-    "tests/test_diff_bill.py",
-    "tests/test_pdf_compare.py",
-    "tests/test_financial_diff.py",
-    "tests/test_pipeline_parity.py",
-    "tests/test_pdf_xml_amount_recall.py",
-    "tests/test_pdf_xml_prose_recall.py",
-    "tests/test_front_matter_parity.py",
-    "tests/test_xml_compare.py",
-    "tests/test_toc_tree.py",
-    "tests/test_format_html.py",
-    "tests/test_canonical_tree.py",
-    "tests/test_reconcile.py",
-    "tests/test_pdf_watermark_recall.py",
-    "tests/test_formatters_text_serializer.py",
-    "tests/test_validate_extraction.py",
-    "tests/test_move_kind.py",
-    # Named in its own CI step (the packaging gate, #398) rather than the slow-suite step,
-    # but the convention keys on being named by SOME CI slow step, not on which one.
-    # Deliberately carries NO entry in the allowlist below: its only skip channel is `uv`
-    # missing from PATH, and that is not a content gap to declare as normal -- it means the
-    # gate did not run, which is exactly what this ceiling exists to redden. Anyone who can
-    # run this suite has uv, since `source ./init` is `uv sync`.
-    "tests/test_engine_installs.py",
-)
-
-ALLOWED_CI_SLOW_SKIPS = {
-    # --- Deliberately withheld fixture: a gap kept open on purpose ----------------
-    # Not slow-marked, so this one skips in the FAST tier, not the slow step — the reach
-    # noted above.
     # 115-hr-244 v5 is an engrossed-amendment-house doc whose appropriations are not
     # surfaced by the corpus gate's body extraction (the #11 amendment-doc class), so
     # committing it would force allowlisting a known-bug skip — declaring a parser gap as
@@ -504,7 +435,7 @@ ALLOWED_CI_SLOW_SKIPS = {
         "Bill XML not available locally"
     ),
     # --- Content property, not an absence ----------------------------------------
-    # 113-hr-3547 v4 is a one-section shell (see the note in ALLOWED_CORPUS_SKIPS): it
+    # 113-hr-3547 v4 is a one-section shell (see the note in ALLOWED_SKIPS): it
     # genuinely carries no dollar amounts, so there is nothing for the recall case to
     # assert. This one will not go away by committing anything.
     "tests/test_pdf_xml_amount_recall.py::test_xml_amounts_appear_in_pdf"
@@ -514,7 +445,7 @@ ALLOWED_CI_SLOW_SKIPS = {
     # first time, and for an introduced-stage shell there are no amounts to recall. The
     # skip is the version's nature, not a fixture absence, so unlike the entries above it
     # will not go away by committing anything -- these belong to the same six versions
-    # declared in ALLOWED_CORPUS_SKIPS.
+    # declared in ALLOWED_SKIPS.
     #
     # The gate is not thereby weakened: the three substantive XMLs added in the same change
     # are collected here too and assert normally, so parity's net effect on this gate is
@@ -531,79 +462,12 @@ ALLOWED_CI_SLOW_SKIPS = {
     "[118-hr-8282/1_introduced-in-house]": "No amounts in XML (shell / procedural version)",
     # Same shape, seen from the other direction: #126 committed this version's PDF beside
     # its existing XML, so the pair gate collects it for the first time. 118-hr-2882 v4 is
-    # the 4 KB procedural Senate amendment already declared in ALLOWED_CORPUS_SKIPS above
+    # the 4 KB procedural Senate amendment already declared in ALLOWED_SKIPS above
     # for carrying no dollar amounts, so there is nothing for the recall case to assert
     # either. A property of the document, not a fixture absence — committing more cannot
     # retire it. Its PDF is carried for the v4->v5 anchor pair, not for amounts.
     "tests/test_pdf_xml_amount_recall.py::test_xml_amounts_appear_in_pdf"
     "[118-hr-2882/4_engrossed-amendment-senate]": "No amounts in XML (shell / procedural version)",
-}
-
-# --- Fast-tier PDF gates -------------------------------------------------------
-# The two ceilings above watch the corpus gates and the modules the slow CI steps name.
-# Neither reaches these, because they carry no `slow` marker and so run in the FAST step
-# (`pytest -m "not slow and not browser"`) — they were RUNNING in CI all along, but their
-# skips were declared nowhere and could drift silently. That is the same fail-open channel
-# #220 and #288 closed, in the one tier neither covered.
-#
-# A THIRD group rather than more entries in CI_SLOW_MODULES, because that tuple's name is
-# load-bearing: it means "named by a slow CI step", and the comment above it reasons from
-# that. Filing fast-tier modules there would make the name false for a third of its
-# contents and quietly break the next reader's model of which step a skip belongs to.
-#
-# test_pdf_division_recall.py is deliberately ABSENT: every skip channel it once carried
-# is now an assertion rather than a skip (the #141 zero-anchor channel, and the two
-# pytest.skip() guards on manifested fixtures in _fixture() and
-# test_single_division_bill_has_no_division_labels — #539), so it has no skip surface to
-# declare. Adding it would be inert today and would invite re-opening a skip later as the
-# cheap way to green it.
-#
-# test_pdf_text.py (#539): 18 modules skipped their way to a green run with no watch on any
-# of them. Of those, this was the one with a live, currently-firing skip: 115-hr-5895 v3
-# (Placed on Calendar, Senate) was not manifested, so TestUnbulletedFooterConsumedOutput's
-# skipif fired on every run and the #140 footer-strip regression gate had never once
-# asserted in CI — a shipped fix with no live guard, reported as a green run.
-#
-# The v3 PDF is committed now (manifested PDF-only, ~355 KB), so those two cases EXECUTE
-# rather than skip and the allowlist below is empty. That is the point of the fix: the
-# earlier draft of this change declared the absence as permanent, which would have made
-# the dead guard visible but kept it dead. "The stage was never added to the corpus"
-# described the corpus's history, not a constraint on it.
-#
-# So this module now has NO declared skip, and must not acquire one: every skip channel it
-# carries (the v3 skipif, and the three _HR8752_V1 guards) keys on a manifested fixture, so
-# any of them firing means a fixture went missing, not a documented gap. Declaring one here
-# to green a run would restore exactly the channel #539 closed — commit the fixture instead.
-FAST_GATE_MODULES = (
-    "tests/test_pdf_anchor_golden.py",
-    "tests/test_pdf_diff_recall.py",
-    "tests/test_pdf_text.py",
-)
-
-# Deliberately EMPTY, and that is the useful state: all three modules above have no skip
-# channel left. The entries this dict has held were each retired the same way — by
-# committing the fixture the skip keyed on, not by declaring the gap. The account-vocab
-# floor's 117-hr-4432 and 118-hr-4820 pointed at gitignored `bills/` and so had never run
-# in CI; 115-hr-5895 v3 was the #140 footer print (#539). All are committed now, so those
-# cases assert instead of skipping.
-#
-# An empty allowlist is not an inert one: the group stays in _SKIP_WATCH_GROUPS, so the
-# FIRST skip any of the three grows fails the session and has to be justified. Deleting the
-# dict instead would silently restore the fail-open channel these gates just came out of.
-ALLOWED_FAST_GATE_SKIPS: dict[str, str] = {}
-
-# Every remaining test module. A module absent from the three rosters above would otherwise
-# be exempt from the ceiling the day it is created (#654's shape), so the default is watched
-# and the rosters survive only to route a skip to the allowlist documenting it.
-#
-# Matched LAST in _SKIP_WATCH_GROUPS: every nodeid under `tests/` matches this, so it must
-# not shadow the specific tiers.
-DEFAULT_GATE_MODULES = ("tests/",)
-
-# Skips in modules no tier roster names. Unlike ALLOWED_FAST_GATE_SKIPS, empty is not the
-# goal: every entry is an opt-in mode or an environment requirement rather than a corpus gap
-# (#539's distinction), so none is waiting on a fixture that would retire it.
-ALLOWED_DEFAULT_SKIPS: dict[str, str] = {
     # Maintenance commands guarded by an env flag, so an ordinary run cannot overwrite the
     # baseline the real gate compares against. Skipping is their normal state.
     "tests/test_canonical_baseline.py::test_regenerate_baseline": "not in baseline-update mode",
@@ -636,150 +500,23 @@ ALLOWED_DEFAULT_SKIPS: dict[str, str] = {
     ),
 }
 
-# The browser tier is deliberately not watched. Its `chromium` fixture skips when the
-# browser cannot start, which #599 established as correct for the default tier, while CI's
-# browser step passes `--run-browser` to make the same condition a failure. An allowlist
-# could not express it anyway: the skip reason interpolates the launch exception, so no
-# entry could match.
-_UNWATCHED_MODULES = ("tests/test_frontend_browser.py",)
 
-# (label, modules, allowlist) — each group's skips are watched and must be declared.
-# Order is significant: the first matching group owns the case, so the specific tiers come
-# before the catch-all.
-_SKIP_WATCH_GROUPS = (
-    ("corpus content-skip ceiling (#220)", CORPUS_GATE_MODULES, ALLOWED_CORPUS_SKIPS),
-    ("CI slow-suite skip ceiling (#288)", CI_SLOW_MODULES, ALLOWED_CI_SLOW_SKIPS),
-    ("fast-tier PDF gate ceiling", FAST_GATE_MODULES, ALLOWED_FAST_GATE_SKIPS),
-    ("default suite-wide skip ceiling", DEFAULT_GATE_MODULES, ALLOWED_DEFAULT_SKIPS),
-)
-
-_WATCHED_SKIP_MODULES = CORPUS_GATE_MODULES + CI_SLOW_MODULES + FAST_GATE_MODULES + DEFAULT_GATE_MODULES
-
-# --- Cases CI can never collect ------------------------------------------------
-# Every watched module parametrizes over the committed manifest EXCEPT the ones below,
-# which build their case list from the bill trees directly (tests/pdf_corpus.py:
-# dual_format_versions, adjacent_pdf_pairs). Their case list therefore grows with
-# whatever a machine has fetched: for the two original modules, 6 and 30 cases in CI
-# against 90 and 432 on a full working checkout. The prose gate added in #7 shares the
-# amount gate's dual_format_versions denominator exactly, so it expands the same way.
-#
-# That breaks the assumption the allowlist rests on. An allowlist calibrated against the
-# committed corpus cannot name cases that only exist on one developer's disk, so those
-# skips read as undeclared and the session fails — locally red while CI is green, on a
-# branch where nothing is wrong. A ceiling that cries wolf on every maintainer's machine
-# gets muted, which costs more than the channel it guards.
-#
-# So for these modules a case is watched only if the manifest declares every FILE the
-# case reads. A case CI cannot collect cannot regress in CI, and there is nothing
-# meaningful to declare about it. Cases that ARE manifested stay watched exactly as
-# before, so the channel is narrowed to what CI runs, not switched off. This is the same
-# reasoning that already exempts CORPUS_SWEEP: a superset sweep is uncalibrated by
-# construction.
-#
-# Format matters, and collapsing it is the trap here. The manifest declares (bill, stage,
-# FORMAT), and five of the 57 manifested versions are deliberately committed in one format
-# only -- the five #519 engrossed amendments are xml-only. The amount-recall
-# gate reads the xml AND the pdf of a stage, so a single-format stage yields no case in CI
-# even though the manifest names it. Each module therefore declares which formats its
-# cases actually need.
-_CORPUS_EXPANDING_MODULES = {
-    # adjacent_pdf_pairs(): consecutive PDFs within a bill.
-    "tests/test_pdf_corpus_smoke.py": ("pdf",),
-    # dual_format_versions(): a stage present in BOTH formats.
-    "tests/test_pdf_xml_amount_recall.py": ("xml", "pdf"),
-    # dual_format_versions() as well: the same stage-in-both-formats denominator.
-    "tests/test_pdf_xml_prose_recall.py": ("xml", "pdf"),
-}
-
-# The two id shapes these modules generate: "<bill>/<stem>" and, for a pair case,
-# "<bill>/<stem>-><stem>" -- the second stem carries no bill prefix, so it is resolved
-# against the one most recently seen.
-_BILL_STEM = re.compile(r"(\d+-[a-z]+-\d+)/(.+)")
-_VERSION_SUFFIX = re.compile(r"\.(xml|pdf)$")
+def classify_corpus_skips(observed: dict[str, str]) -> dict[str, str]:
+    """Every test is watched except local browser launches handled by --run-browser."""
+    return {
+        nodeid: reason
+        for nodeid, reason in observed.items()
+        if nodeid.startswith("tests/")
+        and nodeid.partition("::")[0] != "tests/test_frontend_browser.py"
+        and ALLOWED_SKIPS.get(nodeid) != reason
+    }
 
 
-@functools.cache
-def _manifest_case_refs() -> frozenset[str]:
-    """Every "<bill>/<stage>.<fmt>" the manifest declares, for membership tests."""
-    return frozenset(
-        f"{bill['id']}/{ver['stage']}.{fmt}"
-        for bill in _manifest_bills()
-        for ver in bill["versions"]
-        for fmt in ver["formats"]
-    )
-
-
-def _referenced_versions(param: str) -> list[tuple[str, str]]:
-    """(bill, stem) for each version a parametrize id names, left to right."""
-    out: list[tuple[str, str]] = []
-    bill = None
-    for chunk in param.split("->"):
-        match = _BILL_STEM.search(chunk)
-        if match:
-            bill, stem = match.group(1), match.group(2)
-        else:
-            stem = chunk
-        stem = _VERSION_SUFFIX.sub("", stem.strip())
-        if bill and stem:
-            out.append((bill, stem))
-    return out
-
-
-def is_watched_case(nodeid: str) -> bool:
-    """Whether a skip in a watched module is one CI could also produce.
-
-    True for everything outside the two corpus-expanding modules — those parametrize
-    over the manifest, so their case list is identical everywhere and every skip is
-    calibrated. Also true when a nodeid carries no recognizable version reference, so an
-    id shape this does not understand fails CLOSED (watched) rather than silently
-    escaping the ceiling.
-    """
-    formats = next((f for mod, f in _CORPUS_EXPANDING_MODULES.items() if nodeid.startswith(mod)), None)
-    if formats is None:
-        return True
-    _, _, param = nodeid.partition("[")
-    referenced = _referenced_versions(param.rstrip("]"))
-    if not referenced:
-        return True
-    manifested = _manifest_case_refs()
-    return all(f"{bill}/{stem}.{fmt}" in manifested for bill, stem in referenced for fmt in formats)
-
-
-# Populated by pytest_runtest_logreport and pytest_collectreport; read in pytest_sessionfinish.
 _observed_corpus_skips: dict[str, str] = {}
 
 
-def classify_corpus_skips(observed: dict[str, str]) -> dict[str, str]:
-    """Corpus-gate skips that are not in the documented allowlist (i.e. failures).
-
-    Matches on nodeid AND reason: an allowlisted case that starts skipping for a
-    DIFFERENT reason (e.g. the enrolled PDF stops yielding "no anchors" and starts
-    failing to parse) is exactly the regression this gate exists to catch, so it must
-    not be waved through just because the nodeid is known.
-
-    Cases the committed corpus cannot produce are ignored (see is_watched_case): they
-    exist only on a machine with a fetched corpus, so no allowlist could name them.
-
-    Split out from the hooks so it is directly unit-testable — a ceiling that has
-    never been shown to fire cannot distinguish "nothing regressed" from "the check
-    is broken".
-    """
-    unexpected = {}
-    for nodeid, reason in observed.items():
-        if nodeid.startswith(_UNWATCHED_MODULES):
-            continue
-        if not is_watched_case(nodeid):
-            continue
-        for _label, modules, allowed in _SKIP_WATCH_GROUPS:
-            if nodeid.startswith(modules):
-                if allowed.get(nodeid) != reason:
-                    unexpected[nodeid] = reason
-                break
-    return unexpected
-
-
 def pytest_runtest_logreport(report) -> None:
-    """Record content-skips originating in the corpus gate modules.
+    """Record unexpected skips from all test modules.
 
     Runs on the xdist controller as well as inline, because xdist re-emits worker
     reports through this hook — so the count aggregates correctly under -n N.
@@ -805,8 +542,6 @@ def pytest_collectreport(report) -> None:
 
 
 def _record_skip(report) -> None:
-    if not report.nodeid.startswith(_WATCHED_SKIP_MODULES):
-        return
     reason = ""
     if isinstance(report.longrepr, tuple) and len(report.longrepr) == 3:
         reason = str(report.longrepr[2]).removeprefix("Skipped: ")
@@ -814,7 +549,7 @@ def _record_skip(report) -> None:
 
 
 def pytest_sessionfinish(session, exitstatus) -> None:
-    """Fail the session if any corpus gate content-skipped outside the allowlist."""
+    """Fail an otherwise successful run on unexpected skips."""
     # CORPUS_SWEEP sweeps every locally-fetched bill (a superset of the manifest) as
     # exploration, not a gate; its skips are expected and uncalibrated.
     if CORPUS_SWEEP or hasattr(session.config, "workerinput"):
@@ -832,21 +567,9 @@ def pytest_sessionfinish(session, exitstatus) -> None:
     if reporter is None:
         return
     reporter.write_sep("=", "undeclared skip ceiling exceeded", red=True, bold=True)
-    reporter.write_line(
-        f"{len(unexpected)} watched case(s) skipped without being listed in the matching "
-        "allowlist (tests/conftest.py). A gate that skips asserts nothing, so this fails "
-        "closed rather than passing green:"
-    )
     for nodeid, reason in sorted(unexpected.items()):
-        group = next((label for label, mods, _ in _SKIP_WATCH_GROUPS if nodeid.startswith(mods)), "?")
-        reporter.write_line(f"  {nodeid}\n      reason: {reason}\n      ceiling: {group}")
-    reporter.write_line(
-        "If this is a regression, fix it. If the case genuinely cannot assert, add it to "
-        "the allowlist named by its ceiling above — ALLOWED_CORPUS_SKIPS (a content "
-        "property), ALLOWED_CI_SLOW_SKIPS (an uncommitted fixture), ALLOWED_FAST_GATE_SKIPS "
-        "(nothing: commit the fixture instead) or ALLOWED_DEFAULT_SKIPS (an opt-in mode or "
-        "an environment requirement) — with a comment saying why."
-    )
+        reporter.write_line(f"  {nodeid}\n      reason: {reason}")
+    reporter.write_line("Check the failure before adding a justified exception to ALLOWED_SKIPS in tests/conftest.py.")
 
 
 # --- Live-network opt-in (#278) ------------------------------------------------

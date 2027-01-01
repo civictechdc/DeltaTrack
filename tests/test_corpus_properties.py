@@ -277,7 +277,7 @@ def test_no_section_sibling_is_dropped_from_every_node() -> None:
     Swept across the whole corpus in ONE case rather than parametrized per fixture, and
     that is deliberate. Most fixtures contain no section of this shape, so a per-fixture
     gate would content-skip the large majority of cases, and every one of those skips
-    would have to be declared in ALLOWED_CORPUS_SKIPS (#220) to say nothing at all. A
+    would have to be declared in ALLOWED_SKIPS (#220) to say nothing at all. A
     single sweep carries its own fail-closed floor instead: it asserts that the corpus
     actually presented instances to check, so "nothing dropped" can never mean "nothing
     looked at".

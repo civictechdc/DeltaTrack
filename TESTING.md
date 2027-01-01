@@ -259,8 +259,7 @@ no failure to show for it.
 
 ### The corpus gates run against committed fixtures
 
-The corpus correctness gates -- listed in `CORPUS_GATE_MODULES` in
-`tests/conftest.py` -- parametrize over a committed, curated fixture set named in
+The corpus correctness gates parametrize over a committed, curated fixture set named in
 `tests/corpus_manifest.toml`, not over whatever bills a machine happens to have
 fetched. So they run the same set on every machine and in CI, and their case
 counts are reproducible. Every bill the manifest names is committed to git
@@ -335,71 +334,23 @@ still green" is not evidence about them.
 
 ### The rest of the slow suite runs in CI too
 
-A further CI step runs the remaining slow modules (`CI_SLOW_MODULES` in
-`tests/conftest.py`) against what they can already assert on from the committed
-corpus. Only the live-network `test_govinfo_corpus_parity` is left out.
-
-The distinction worth keeping straight is that committing a fixture makes a gate
-**runnable**; naming its module in the workflow is what makes it **run**. Several
-of these modules passed on any fresh clone for months while no CI step named
-them, so they asserted nothing where it counted.
+CI runs the offline slow tests in several jobs. Include any new slow module
+in the workflow. Live govinfo parity runs separately.
 
 ### When a skip has to be declared
 
-A skip asserts nothing, so a suite that quietly starts skipping is
-indistinguishable from one that is passing. Both watched groups therefore fail
-the session on a skip that is not written down, and the failure banner names
-which ceiling fired:
+An unexpected skip fails the run, including a module skipped during collection.
+Use `-rs` to see why a case skipped. If an input is missing or the parser lost
+data, fix the cause. If the source really lacks the feature being checked,
+record the case and reason in `ALLOWED_SKIPS` in `tests/conftest.py`.
 
-| Allowlist | Records | Retired by |
-|---|---|---|
-| `ALLOWED_CORPUS_SKIPS` | A permanent property of a document, e.g. a shell bill that genuinely carries no dollar amounts | Nothing; it is a fact about the fixture |
-| `ALLOWED_CI_SLOW_SKIPS` | Mostly a bill version this repo does not commit -- a coverage gap, so the list doubles as a count of what the corpus is missing | Committing that fixture, which should delete the line |
-
-They are kept apart on purpose: merged, a temporary gap would be
-indistinguishable from a permanent fact.
-
-Matching is on nodeid **and** reason, so an allowlisted case that starts skipping
-for a *different* reason still fails. Add an entry only with a comment saying
-why, and treat adding one as recording a gap rather than clearing an error.
-
-**Sometimes the answer is not to declare it at all.** Both allowlists assume the
-skip is honest: the document really has no dollar amounts, or the fixture really
-is not committed. A skip caused by a *parser gap* fits neither. Declaring one
-converts a known bug into documented-normal, and the ceiling then permits it
-permanently — the gate goes quiet on exactly the case it exists to catch. The
-honest options there are to fix the parser, or to leave the fixture out of the
-corpus with a note saying why.
-
-`115-hr-244` v5 is the worked example. It is an engrossed-amendment-house
-document carrying ~1900 appropriations tags that the gates' body extraction does
-not surface — the amendment-doc class tracked in #11. Committing it would have
-forced an `ALLOWED_CORPUS_SKIPS` entry recording that the document had nothing
-to find, which is not true of the document. It is withheld instead. Withholding
-is not the same as declaring nothing: `tests/test_bill_tree.py` still names that
-version, so its skip is declared in `ALLOWED_CI_SLOW_SKIPS`, where an
-uncommitted fixture is an honest coverage gap that committing the file would
-retire. What the withholding avoids is the *other* entry — the one that would
-have asserted a false fact about the document. The manifest's `covers` note for
-that bill records why, where the next person will look.
+The frontend browser suite handles launch failures with `--run-browser`.
+Exploratory runs with `CORPUS_SWEEP=1` include local downloads and disable
+skip enforcement.
 
 ### Why a local run can collect more than CI
 
-Most watched modules parametrize over the manifest, so their case list is
-identical everywhere. Two sweep instead: `test_pdf_corpus_smoke` and
-`test_pdf_xml_amount_recall` iterate whatever version pairs the bill trees hold.
-Since #308 they sweep `tests/corpus/` by default, so an ordinary local run, a
-worktree and CI now collect the *same* cases. Only `CORPUS_SWEEP=1` widens them to
-`bills/` as well, and that mode disables the skip ceiling outright.
-
-Cases the committed corpus cannot produce are excluded from the ceiling anyway
-(`is_watched_case` in `tests/conftest.py`): no allowlist calibrated on the
-committed corpus could name a case that exists only on one machine, and a case CI
-cannot collect cannot regress in CI -- so watching them would turn a full local run
-red while CI was green, on a branch where nothing is wrong. With both sweeping
-suites now pinned to the fixture tree, that carve-out exempts nothing in practice;
-it is kept so a future sweeping module inherits the right behaviour rather than
-having to rediscover it.
+The default sweep reads committed fixtures. Only `CORPUS_SWEEP=1` adds local bills.
 
 ### Adding a corpus fixture
 
@@ -422,9 +373,8 @@ The manifest and the committed files move together:
    and an undeclared skip fails the session. The banner names a test you
    never touched, in a module you may not have known your fixture had joined —
    that is this step, not a pre-existing breakage. See
-   [When a skip has to be declared](#when-a-skip-has-to-be-declared) for which
-   allowlist applies, and for the case where the right answer is to withhold the
-   fixture rather than declare its skip as a content fact.
+   [When a skip has to be declared](#when-a-skip-has-to-be-declared) for how to distinguish
+   a document property from an extraction failure.
 
 A version committed in both `xml` and `pdf` joins more gates than the same
 version committed in one format, so expect step 4 to reach further. #322 added a

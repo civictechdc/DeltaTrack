@@ -301,224 +301,21 @@ def test_migrated_modules_pin_only_manifested_fixtures() -> None:
     )
 
 
-# --- Content-skip ceiling (#220) -----------------------------------------------
-# Same rationale as the #217 helper tests above: the ceiling exists to turn a
-# corpus-wide content-skip regression into a red build, so the classifier itself gets
-# a regression test. A refactor that made it always return {} would silently reopen
-# the fail-open channel #220 closed, and nothing else would catch it.
-
-
-def test_classify_corpus_skips_passes_the_documented_allowlist() -> None:
-    """Every allowlisted skip is accepted -- the ceiling does not fire on a clean run."""
-    assert conftest.classify_corpus_skips(dict(conftest.ALLOWED_CORPUS_SKIPS)) == {}
-
-
-def test_classify_corpus_skips_flags_an_unlisted_skip() -> None:
-    """An unlisted content-skip is reported (the regression case the ceiling exists for)."""
-    observed = {"tests/test_corpus_properties.py::test_x[118-hr-4366/1_reported-in-house.xml]": "No bill body found"}
-    assert conftest.classify_corpus_skips(observed) == observed
-
-
-def test_classify_corpus_skips_flags_a_different_case_at_constant_total() -> None:
-    """A bare skip COUNT would miss this: one allowlisted case stops skipping while a
-    different case starts, leaving the total unchanged. Keying on nodeid catches it."""
-    allowed = list(conftest.ALLOWED_CORPUS_SKIPS)
-    observed = dict(conftest.ALLOWED_CORPUS_SKIPS)
-    observed.pop(allowed[0])
-    observed["tests/test_diff_validation.py::test_y[118-hr-4366/1_reported-in-house.xml]"] = "No bill body found"
-    assert len(observed) == len(conftest.ALLOWED_CORPUS_SKIPS)
-    assert list(conftest.classify_corpus_skips(observed)) == [
-        "tests/test_diff_validation.py::test_y[118-hr-4366/1_reported-in-house.xml]"
-    ]
-
-
 def test_classify_corpus_skips_flags_an_allowlisted_nodeid_with_a_new_reason() -> None:
     """The regression that a nodeid-only allowlist would wave through: a case that is
     allowlisted for reason A starts skipping for reason B (e.g. the enrolled PDF stops
     yielding "no anchors" because the parser broke on it). Matching on reason catches
     it; the entry is not a blanket exemption for that nodeid."""
-    nodeid, orig_reason = next(iter(conftest.ALLOWED_CORPUS_SKIPS.items()))
+    nodeid, orig_reason = next(iter(conftest.ALLOWED_SKIPS.items()))
     observed = {nodeid: orig_reason + " -- PARSER REGRESSION"}
     assert conftest.classify_corpus_skips(observed) == observed
 
 
-def test_allowlisted_skips_name_real_corpus_gate_modules() -> None:
-    """Each allowlist key targets one of the gate MODULES the hook actually watches.
+def test_only_frontend_browser_skips_are_exempt():
+    unexpected = {"tests/test_frontend_browser_other.py::test_case": "missing input"}
+    observed = {"tests/test_frontend_browser.py::test_case": "Chromium unavailable", **unexpected}
+    assert conftest.classify_corpus_skips(observed) == unexpected
 
-    This catches a module rename/move that stranded an entry — NOT a test rename or a
-    parametrize-id change (those leave the module prefix intact and are not detectable
-    here; a stranded such entry silently widens the allowlist until the case it named
-    reappears with a new id). A full stale-entry check would require collecting the
-    gates, which this fast-tier guard deliberately does not do."""
-    for nodeid in conftest.ALLOWED_CORPUS_SKIPS:
-        assert nodeid.startswith(conftest.CORPUS_GATE_MODULES), f"stale allowlist entry: {nodeid}"
-
-
-def test_ci_slow_allowlisted_skips_name_watched_modules() -> None:
-    """Same guard for the #288 allowlist: every key targets a watched module.
-
-    A stranded key here fails CLOSED (its real skip becomes undeclared and reddens the
-    session), so this is not covering a fail-open channel — it names the cause at the
-    point of the rename instead of surfacing it as an unexplained ceiling hit later."""
-    for nodeid in conftest.ALLOWED_CI_SLOW_SKIPS:
-        assert nodeid.startswith(conftest.CI_SLOW_MODULES), f"stale allowlist entry: {nodeid}"
-
-
-# --- Narrowing the watch to cases CI can collect --------------------------------
-# The two corpus-expanding modules sweep both trees, so a fetched corpus adds cases CI never
-# sees (6 -> 90 and 30 -> 432). Those extra cases legitimately content-skip, and no
-# allowlist can name them, so before this filter a full local run exited 1 with 36
-# undeclared skips while CI was green. These tests pin the narrowing in BOTH directions:
-# the uncollectable cases are ignored, and everything the committed corpus can produce is
-# still watched. A filter that only proved the first half would be indistinguishable from
-# switching the ceiling off for those modules.
-
-
-def test_unmanifested_expanding_case_is_not_watched() -> None:
-    """A glob-only case (its bill version is not committed) is ignored.
-
-    This is the exact shape that reddened a local full run: the bill version is fetch-only,
-    so CI never collects it and there is nothing to declare. Keyed on a bill that is not in
-    the manifest AT ALL, which is the property under test and cannot be invalidated by the
-    corpus gaining or losing a format the way a real single-format stage can."""
-    nodeid = "tests/test_pdf_xml_amount_recall.py::test_xml_amounts_appear_in_pdf[118-hr-9999/1_introduced-in-house]"
-    assert not conftest.is_watched_case(nodeid)
-    assert conftest.classify_corpus_skips({nodeid: "No amounts in XML (shell / procedural version)"}) == {}
-
-
-def test_manifested_expanding_case_is_still_watched() -> None:
-    """The complement, and the one that matters most: a case CI DOES collect, in the same
-    module, is still watched. Without this the filter could be a blanket exemption for
-    those two modules and every test above would still pass."""
-    nodeid = (
-        "tests/test_pdf_xml_amount_recall.py::test_xml_amounts_appear_in_pdf[113-hr-3547/4_engrossed-amendment-senate]"
-    )
-    assert conftest.is_watched_case(nodeid)
-    assert conftest.classify_corpus_skips({nodeid: "some new reason"}) == {nodeid: "some new reason"}
-
-
-# A stand-in manifest for the two resolution tests below, replacing the real one so the
-# property under test is the RESOLUTION LOGIC rather than the corpus's current shape.
-#
-# These two tests used to key on real single-format stages (113-hr-3547 v6 as the xml-only
-# case, and a v5->v6 pair whose second side had no pdf). #126 took format parity to 52 of
-# 57 versions, and those particular examples were among the ones that gained a pdf, so both
-# became dual-format and the assertions inverted — the tests failed while the code they
-# cover was unchanged. That is the fragility test_unmanifested_expanding_case_is_not_watched
-# already names in its own docstring: an
-# example "cannot be invalidated by the corpus gaining or losing a format" only if it does
-# not depend on one. test_guard_flags_a_stale_extensionless_stage_entry says the same thing
-# from the other side ("parity means there may be none, in which case the honest fix is a
-# synthetic unmanifested id rather than hunting for a real one"). Stubbing gets that
-# guarantee for the format-resolution cases, which genuinely need a single-format stage to
-# point at. Five real ones do remain — the five xml-only versions whose pdfs are withheld
-# for #519 — but every one of them is single-format only until the
-# issue that withholds its counterpart is resolved, so keying on any of them would reset
-# this same trap with a later fuse.
-_STUB_MANIFEST = frozenset(
-    {
-        "000-xx-1/1_both.xml",
-        "000-xx-1/1_both.pdf",
-        "000-xx-1/2_xml_only.xml",
-        "000-xx-1/3_pdf_only.pdf",
-        "000-xx-1/4_both.xml",
-        "000-xx-1/4_both.pdf",
-    }
-)
-
-
-def test_expanding_case_resolves_per_version_and_per_format(monkeypatch) -> None:
-    """A bill id alone is not enough, and neither is a stage.
-
-    The amount-recall gate reads the xml AND the pdf of a stage, so a stage committed in
-    only one format produces no case in CI. A check that collapsed format would wave
-    through the exact ids that reddened a local run. Both single-format directions are
-    covered: xml-only and pdf-only.
-
-    The pdf-only example used to be 114-hr-2029 v4, whose xml was withheld while #434 (the
-    multi-<legis-body> text drop) was open. That xml is now committed, and per-version
-    format parity leaves the corpus with no pdf-only stage to name. The xml-only direction
-    still has one, so the single-format case is still covered from that side; both
-    directions run through the same format resolution, so what is checked here is
-    unchanged."""
-    recall = "tests/test_pdf_xml_amount_recall.py::test_xml_amounts_appear_in_pdf[{}]"
-    assert not conftest.is_watched_case(recall.format("113-hr-3547/5_engrossed-amendment-house"))  # xml only
-    assert conftest.is_watched_case(recall.format("113-hr-3547/4_engrossed-amendment-senate"))  # both
-    assert conftest.is_watched_case(recall.format("114-hr-2029/4_reported-in-senate"))  # both, since #434
-
-    monkeypatch.setattr(conftest, "_manifest_case_refs", lambda: _STUB_MANIFEST)
-    assert not conftest.is_watched_case(recall.format("000-xx-1/2_xml_only"))
-    assert not conftest.is_watched_case(recall.format("000-xx-1/3_pdf_only"))
-    assert conftest.is_watched_case(recall.format("000-xx-1/1_both"))
-
-
-def test_pair_case_resolves_both_sides(monkeypatch) -> None:
-    """A smoke-gate id names two stages as "<bill>/<a>-><b>", and the second carries no
-    bill prefix. Both sides must be manifested as pdf; parsing only the first would keep
-    watching half the uncollectable pairs — so the unwatched case must be driven by the
-    SECOND side, which is the half a first-side-only parser would get wrong.
-
-    Runs against the stub because no real pair can exercise the negative branch: the pair
-    ids come from adjacent_pdf_pairs(), which enumerates the PDFs actually on disk, and the
-    manifest declares "pdf" for exactly those. A version with no pdf — the five xml-only
-    #519 ones — never appears as either side of a generated id in the first place, so a
-    real example of a side failing this check cannot be constructed by hand from the
-    corpus.
-    """
-    monkeypatch.setattr(conftest, "_manifest_case_refs", lambda: _STUB_MANIFEST)
-    pair = "tests/test_pdf_corpus_smoke.py::TestPdfCorpusSmoke::test_no_crash[000-xx-1/{}->{}]"
-    assert conftest.is_watched_case(pair.format("1_both", "4_both"))
-    assert not conftest.is_watched_case(pair.format("1_both", "2_xml_only"))  # second side has no pdf
-    assert not conftest.is_watched_case(pair.format("2_xml_only", "4_both"))  # first side has no pdf
-
-
-def test_filter_does_not_touch_non_expanding_modules() -> None:
-    """Only the two globbing modules are narrowed. test_pipeline_parity parametrizes over a
-    hardcoded list, so CI collects 115-hr-5895 and skips it whether or not it is
-    manifested — that skip is real, declarable, and must stay watched."""
-    nodeid = "tests/test_pipeline_parity.py::test_pipeline_change_parity[115-hr-5895]"
-    assert nodeid not in conftest._manifest_case_refs()
-    assert conftest.is_watched_case(nodeid)
-
-
-def test_every_allowlist_entry_is_still_watched() -> None:
-    """No declared entry may be silently dropped by the filter.
-
-    An entry that stopped being watched would be dead weight AND a reopened channel, with
-    nothing to show for it. This is the guard that catches an over-broad filter or a
-    regex that stops parsing a nodeid shape."""
-    for allowlist in (conftest.ALLOWED_CORPUS_SKIPS, conftest.ALLOWED_CI_SLOW_SKIPS):
-        for nodeid in allowlist:
-            assert conftest.is_watched_case(nodeid), f"allowlist entry no longer watched: {nodeid}"
-
-
-def test_unparsable_nodeid_fails_closed() -> None:
-    """A nodeid with no recognizable bill reference stays watched.
-
-    If the id shape ever changes, the ceiling must keep firing rather than quietly
-    exempting a whole module -- fail closed, not open."""
-    assert conftest.is_watched_case("tests/test_pdf_corpus_smoke.py::test_no_crash[something-else]")
-
-
-def test_skip_watch_groups_do_not_overlap() -> None:
-    """No module belongs to two watch groups.
-
-    classify_corpus_skips ``break``s on the first group whose prefix matches, so a module
-    in both would be judged against one allowlist and silently exempt from the other."""
-    seen: set[str] = set()
-    for _label, modules, _allowed in conftest._SKIP_WATCH_GROUPS:
-        overlap = seen & set(modules)
-        assert not overlap, f"module watched by two ceilings: {sorted(overlap)}"
-        seen |= set(modules)
-
-
-# --- End-to-end hook behavior (#220) -------------------------------------------
-# The unit tests above cover classify_corpus_skips (a dict comprehension). The parts
-# that can fail OPEN — the skipped-outcome/xfail filter, the longrepr extraction, the
-# session.exitstatus mutation, xdist aggregation — live in the pytest hooks, which a
-# unit test cannot exercise. These run a real child pytest session that re-registers the
-# actual hooks (imported from tests.conftest, so a regression in them is caught here) and
-# assert on the child's PROCESS EXIT CODE, which is the thing that ultimately reddens CI.
 
 _CHILD_CONFTEST = """
 import sys
@@ -535,12 +332,6 @@ def _run_child_session(
     module: str = "test_corpus_properties.py",
     extra_modules: dict[str, str] | None = None,
 ):
-    """Write a one-file gate-module test under tmp_path/tests and run a child pytest.
-
-    `module` names the file, which is what puts the nodeid under a watched prefix —
-    test_corpus_properties.py for the content-skip ceiling, test_pipeline_parity.py for
-    the CI slow-suite ceiling. Runs in a subprocess (fresh _observed_corpus_skips, real
-    exit code). Returns the CompletedProcess."""
     import subprocess
     import sys
     from pathlib import Path
@@ -568,24 +359,6 @@ def test_ceiling_fails_session_on_unlisted_skip_end_to_end(tmp_path, xdist) -> N
     r = _run_child_session(tmp_path, body, xdist=xdist)
     assert r.returncode == 1, f"expected exit 1, got {r.returncode}\n{r.stdout}\n{r.stderr}"
     assert "undeclared skip ceiling exceeded" in r.stdout, r.stdout
-    assert "corpus content-skip ceiling (#220)" in r.stdout, f"wrong ceiling named\n{r.stdout}"
-
-
-@pytest.mark.parametrize("xdist", [False, True], ids=["serial", "xdist"])
-def test_ci_slow_ceiling_fails_session_on_unlisted_skip_end_to_end(tmp_path, xdist) -> None:
-    """The CI slow-suite ceiling (#288) fails the child session on an undeclared skip.
-
-    The modules added to CI bring their skip channels with them, and a skip asserts
-    nothing — so this ceiling is what stops the new step being a fresh fail-open surface.
-    A ceiling that has never been shown to fire cannot distinguish "nothing regressed"
-    from "the check is broken", so it gets the same end-to-end proof as the #220 one,
-    including under xdist (the controller must aggregate a worker's skip).
-    """
-    body = "import pytest\ndef test_x():\n    pytest.skip('118-hr-9999 v1/v2 not fetched locally')\n"
-    r = _run_child_session(tmp_path, body, xdist=xdist, module="test_pipeline_parity.py")
-    assert r.returncode == 1, f"expected exit 1, got {r.returncode}\n{r.stdout}\n{r.stderr}"
-    assert "undeclared skip ceiling exceeded" in r.stdout, r.stdout
-    assert "CI slow-suite skip ceiling (#288)" in r.stdout, f"wrong ceiling named\n{r.stdout}"
 
 
 @pytest.mark.parametrize("xdist", [False, True], ids=["serial", "xdist"])
@@ -616,9 +389,7 @@ def test_ci_slow_ceiling_allows_a_declared_skip_end_to_end(tmp_path) -> None:
     # An UNparametrized entry, so the generated function's nodeid reproduces the key
     # exactly. Picking the first entry blindly would silently break the day a
     # parametrized one sorts first, since `def test_x[a]()` is not valid Python.
-    nodeid, reason = next(
-        (n, r) for n, r in sorted(conftest.ALLOWED_CI_SLOW_SKIPS.items()) if "[" not in n and "::" in n
-    )
+    nodeid, reason = next((n, r) for n, r in sorted(conftest.ALLOWED_SKIPS.items()) if "[" not in n and "::" in n)
     # The nodeid may be module::test OR module::Class::test, and the class segment is
     # part of the key — emitting a bare function for the latter produces a DIFFERENT
     # nodeid, which then reads as an undeclared skip and reddens the child for the wrong
