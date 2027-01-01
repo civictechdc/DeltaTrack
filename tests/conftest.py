@@ -36,7 +36,6 @@ from tests.engine_guard import engine_is_foreign
 # Why not add `src` to `pythonpath`: it would make pytest the only consumer with its own
 # import story, so an env-less worktree would pass here while `./diff_bill.py` beside it
 # imports another checkout or fails outright. A split brain is worse than a hard stop.
-# AGENTS.md ("Test conventions") carries the anchoring details and the measurement.
 try:
     import deltatrack
 
@@ -77,8 +76,7 @@ except ModuleNotFoundError as exc:
     # VIRTUAL_ENV ahead of the checkout you are standing in, and otherwise walks up parent
     # directories -- and a worktree of this repo sits INSIDE the checkout that owns it. Both
     # paths lead a developer who is in a worktree, reading this message, to re-point the
-    # shared environment at that worktree: the trap AGENTS.md names, and the state
-    # `engine_is_foreign` had to be re-anchored on `src/` to see. `uv sync` targets the cwd
+    # shared environment at that worktree. `uv sync` targets the cwd
     # project's own `.venv` from either seat. That reasoning stays here rather than in the
     # message, because someone stuck at this error needs one action, not the argument.
     if exc.name != "deltatrack":

@@ -87,13 +87,8 @@ _DOWNLOAD_ROOT_NAMERS = frozenset(
 # Trees whose Python these rules deliberately do not own, as repository-relative
 # path-component prefixes (#654).
 #
-# Research artifacts are a separate policy domain. AGENTS.md treats them as working
-# material; ``pyproject.toml`` holds the probes out of lint and format so they stay
-# verbatim as the artifacts of a study; and several of them read the gitignored download
-# tree directly (the financial-semantics stress tests) —
-# which is the very thing these rules forbid the product to do. So the exclusion is a
-# judgement about OWNERSHIP, not a claim that the tree is equally policed elsewhere: the
-# only test that reaches into it is ``tests/test_classify_bill.py``, for one module.
+# Research probes can intentionally read the download tree, for example
+# when stress-testing the financial classifier on additional bills.
 #
 # Spelled ``docs/research/`` rather than ``docs/`` deliberately. ``docs/`` would exempt a
 # future ``docs/tooling/build_docs.py`` the day it was created, silently — the exact
@@ -166,8 +161,7 @@ _DOWNLOAD_TREE_NAME_RES = (
 #     Path(__file__).parent.parent / "test_data"     # correct, but respelled per caller
 #
 # The first is the defect proper: it resolves only when pytest happens to be run from the
-# repository root, so the convention had to be carried in prose (AGENTS.md said so
-# explicitly) to stay true. The second works, and is still worth rejecting, because five
+# repository root. The second works, and is still worth rejecting, because five
 # spellings of one location is what made the first hard to see.
 #
 # Deliberately NOT "any 'tests/data' string literal". Two legitimate uses are bare
@@ -1122,7 +1116,7 @@ def test_the_foreign_engine_rule_can_fire(tmp_path) -> None:
 
     # The case a root-anchored check cannot see, and the reason the rule anchors on `src/`:
     # this repository's worktrees are created INSIDE the checkout that owns them. Re-point a
-    # shared `.venv` at one (the install AGENTS.md forbids) and run the suite from the owner,
+    # shared `.venv` at one and run the suite from the owner,
     # and a `root` comparison calls that engine "inside this checkout" and stays silent.
     nested = root / ".claude" / "worktrees" / "other-branch" / "src" / "deltatrack" / "__init__.py"
     nested.parent.mkdir(parents=True)
@@ -1270,8 +1264,7 @@ def test_conftest_names_a_broken_environment(tmp_path) -> None:
     DIAGNOSTIC, and a wrong one is expensive: it sends a developer to their venv when the
     fault is in their diff, or the reverse. The repair is asserted too, because
     `uv pip install -e .` resolves an activated VIRTUAL_ENV ahead of the checkout you are
-    standing in, so recommending it from a worktree re-points the shared environment --
-    the exact trap AGENTS.md names two bullets above the one this guard serves.
+    standing in, so recommending it from a worktree re-points the shared environment.
     """
     out = _collect_with_engine(tmp_path, _BROKEN_ENVIRONMENT)
     combined = out.stdout + out.stderr
